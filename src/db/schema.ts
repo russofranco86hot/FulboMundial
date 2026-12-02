@@ -468,3 +468,11 @@ export type SubscriptionTransaction = typeof subscriptionTransactions.$inferSele
 
 
 
+// ─── rate_limits (contador de ventana fija para login, registro e IA) ─────
+// La crea src/lib/rate-limit.ts con CREATE TABLE IF NOT EXISTS; está acá para que
+// `db:push` la conozca y no la proponga borrar.
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull().defaultNow(),
+  count: integer("count").notNull().default(0),
+});
