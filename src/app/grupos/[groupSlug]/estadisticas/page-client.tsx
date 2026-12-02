@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   Handshake,
   Swords,
@@ -78,6 +79,24 @@ export function GroupEstadisticasClient() {
           ctaLabel="Desbloquear PRO"
         />
       )}
+
+      <Link
+        href={`/grupos/${group.slug}/carta`}
+        className="card flex items-center justify-between gap-3 border-2 border-gold-400/70 bg-gradient-to-r from-gold-50 to-white p-4 hover:border-gold-500 dark:from-gold-500/10 dark:to-zinc-900"
+      >
+        <span className="flex items-center gap-3">
+          <span className="text-3xl" aria-hidden>
+            🃏
+          </span>
+          <span>
+            <span className="block text-sm font-extrabold text-zinc-900 dark:text-zinc-100">Mi carta de jugador</span>
+            <span className="block text-xs text-pitch-900/60 dark:text-zinc-400">
+              Tu media, goles y MVPs en una carta para compartir
+            </span>
+          </span>
+        </span>
+        <span className="text-sm font-bold text-gold-600 dark:text-gold-300">Ver →</span>
+      </Link>
 
       <StatsShareCard
         groupName={group.name}

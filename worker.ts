@@ -7,6 +7,7 @@ import { apiRoutesApp, runScheduledCron } from "@/server/api-routes";
 import { extractTokenFromRequest, verifySessionJwt } from "@/lib/edge-auth";
 import { parseCookiesHeader, runWithRequestContext } from "@/lib/request-context";
 import { setRateLimitBindings } from "@/lib/rate-limit";
+import { loadPlayerCard, parseCardCode } from "@/lib/player-card";
 
 type WorkerEnv = Record<string, unknown> & {
   APP_URL?: string;
@@ -148,6 +149,49 @@ for (const [path, body] of Object.entries(SITE_VERIFICATION_FILES)) {
     c.body(body, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" })
   );
 }
+
+// Carta pública /c/<código>: sirve la página estática /c y personaliza la vista previa
+// (título/descripción Open Graph) con el nombre y la media del jugador.
+type HtmlRewriterLike = {
+  on(selector: string, handlers: { element(el: { setAttribute(n: string, v: string): void; setInnerContent(c: string): void }): void }): HtmlRewriterLike;
+  transform(res: Response): Response;
+};
+app.get("/c/:code", async (c) => {
+  const assets = c.env?.ASSETS;
+  if (!assets) return c.notFound();
+  const url = new URL(c.req.url);
+  const page = await assets.fetch(new Request(new URL("/c", url.origin).toString(), { method: "GET" }));
+  if (!page.ok) return page;
+
+  const Rewriter = (globalThis as { HTMLRewriter?: new () => HtmlRewriterLike }).HTMLRewriter;
+  let title: string | null = null;
+  let description: string | null = null;
+  try {
+    const parsed = await parseCardCode(c.req.param("code"));
+    const card = parsed ? await loadPlayerCard(parsed.groupId, parsed.playerId) : null;
+    if (card) {
+      title = `Carta de ${card.playerName} · ${card.ovr ?? "Debut"} ${card.position} | FulboMundial`;
+      description = `${card.raw.played} partidos, ${card.raw.goals} goles y ${card.awards.mvp} MVP en ${card.groupName}. Armá la carta de tu grupo gratis.`;
+    }
+  } catch (err) {
+    console.error("[carta] No se pudo personalizar la vista previa:", err);
+  }
+  const res = new Response(page.body, page);
+  res.headers.set("Cache-Control", "public, max-age=300");
+  if (!Rewriter || !title || !description) return res;
+
+  const t = title;
+  const d = description;
+  const canonical = url.origin + url.pathname;
+  return new Rewriter()
+    .on("title", { element: (el) => el.setInnerContent(t) })
+    .on('meta[property="og:title"], meta[name="twitter:title"]', { element: (el) => el.setAttribute("content", t) })
+    .on('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]', {
+      element: (el) => el.setAttribute("content", d),
+    })
+    .on('meta[property="og:url"]', { element: (el) => el.setAttribute("content", canonical) })
+    .transform(res);
+});
 
 // Assets estáticos + reescritura de shells para rutas dinámicas
 app.all("*", async (c) => {

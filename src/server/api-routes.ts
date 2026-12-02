@@ -33,6 +33,7 @@ import { pushToGroupMembers } from "@/lib/push";
 import { formatArt } from "@/lib/time";
 import { getSessionUser } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { loadPlayerCard, parseCardCode } from "@/lib/player-card";
 
 /** Exige sesión y aplica el rate limit de IA por usuario. Devuelve un Response si hay que cortar. */
 async function guardAiRequest(): Promise<{ status: 401 | 429; error: string } | null> {
@@ -267,6 +268,16 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
     console.warn("[api/chronicle/tts] Fallback required:", err);
     return c.json({ ok: false, error: "Fallback to local male voice" }, 502);
   }
+});
+
+// ─── Carta pública del jugador ──────────────────────────────────────────────
+apiRoutesApp.get("/public/carta", async (c) => {
+  const parsed = await parseCardCode(String(c.req.query("c") || ""));
+  if (!parsed) return c.json({ error: "Carta no encontrada." }, 404);
+  const card = await loadPlayerCard(parsed.groupId, parsed.playerId);
+  if (!card) return c.json({ error: "Carta no encontrada." }, 404);
+  c.header("Cache-Control", "public, max-age=300");
+  return c.json({ card });
 });
 
 // ─── Push Subscriptions ─────────────────────────────────────────────────────

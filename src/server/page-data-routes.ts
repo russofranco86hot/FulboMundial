@@ -1,3 +1,4 @@
+import { loadPlayerCard, createCardCode } from "@/lib/player-card";
 import { loadBusinessMetrics } from "@/lib/business-metrics";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -416,6 +417,40 @@ pageDataApp.get("/group/:groupSlug/home", async (c) => {
     weather,
     paymentConfig,
     playerPaymentsList,
+  });
+});
+
+// Carta del jugador dentro del grupo (solo miembros). ?p=<playerId>, por defecto la propia.
+pageDataApp.get("/group/:groupSlug/carta", async (c) => {
+  const acc = await resolveGroupAccess(c.req.param("groupSlug"));
+  if ("authRequired" in acc || "notFound" in acc || acc.access !== "granted") {
+    return c.json({ blocked: true });
+  }
+  const { group, player } = acc;
+  const requested = Number(c.req.query("p") || 0);
+  const playerId = requested > 0 ? requested : player?.id ?? 0;
+
+  const [card, membersRes] = await Promise.all([
+    playerId ? loadPlayerCard(group.id, playerId) : Promise.resolve(null),
+    db.execute(sql`
+      SELECT p.id, p.name FROM players p
+      JOIN group_members gm ON gm.player_id = p.id
+      WHERE gm.group_id = ${group.id} AND gm.status = 'active' AND p.is_guest = false
+      ORDER BY p.name ASC
+    `),
+  ]);
+  const members = (membersRes.rows ?? []).map((m) => ({
+    id: Number(m.id),
+    name: String(m.name),
+  }));
+  const code = card ? await createCardCode(group.id, playerId) : null;
+  return c.json({
+    group: { id: group.id, name: group.name, slug: group.slug },
+    playerId,
+    isMe: playerId === player?.id,
+    card,
+    shareUrl: code ? `${(process.env.APP_URL || "https://fulbomundial.com.ar").replace(/\/$/, "")}/c/${code}` : null,
+    members,
   });
 });
 
