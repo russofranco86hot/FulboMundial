@@ -263,6 +263,13 @@ export function PricingPaywall({
           <span>•</span>
           <span>Checkout Oficial Mercado Pago</span>
         </div>
+        <p className="text-center text-[11px] text-zinc-400">
+          Al pagar aceptás los{" "}
+          <Link href="/terminos" className="underline hover:text-white">
+            Términos y Condiciones
+          </Link>
+          . No se renueva solo. Tenés 10 días para arrepentirte con reintegro total.
+        </p>
       </div>
 
       {/* Tabla Comparativa Free vs PRO */}
