@@ -270,6 +270,13 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
 });
 
 // ─── Push Subscriptions ─────────────────────────────────────────────────────
+// Clave PÚBLICA VAPID (no es secreta): el front la pide en runtime en vez de depender del build.
+apiRoutesApp.get("/push/vapid-public-key", (c) => {
+  const key = process.env.VAPID_PUBLIC_KEY || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || null;
+  c.header("Cache-Control", "public, max-age=3600");
+  return c.json({ key });
+});
+
 apiRoutesApp.post("/push/subscribe", async (c) => {
   try {
     const body = await c.req.json();

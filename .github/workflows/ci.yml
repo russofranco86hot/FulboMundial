@@ -1,9 +1,11 @@
-name: CI
+name: CI / Deploy
 
+# Cada push corre los chequeos. Si el push es a main y todo pasa, despliega a Cloudflare.
 on:
   push:
     branches: [main, "claude/**"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,3 +29,44 @@ jobs:
         run: npx next build
       - name: Validar config del Worker (wrangler dry-run)
         run: npx wrangler deploy --dry-run --outdir .wrangler/dry-run
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Un deploy a la vez; si llega otro push, el nuevo espera al anterior.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://fulbomundial.com.ar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Verificar credenciales de Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Faltan los secrets CLOUDFLARE_API_TOKEN y/o CLOUDFLARE_ACCOUNT_ID (GitHub → Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+      - name: Build + deploy a Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run cf:deploy
+      - name: Smoke test en producción
+        run: |
+          sleep 10
+          code=$(curl -s -o /dev/null -w "%{http_code}" https://fulbomundial.com.ar/login)
+          echo "GET /login -> $code"; [ "$code" = "200" ]
+          body=$(curl -s https://fulbomundial.com.ar/api/rpc -H 'Content-Type: application/json' -d '{"module":"app","fn":"noExiste","args":[]}')
+          echo "RPC desconocido -> $body"; echo "$body" | grep -q '"ok":false'

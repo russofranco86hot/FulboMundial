@@ -113,11 +113,16 @@ Tests de esta lógica: [`tests/logic.test.ts`](./tests/logic.test.ts) (`npm test
 
 ---
 
-## 📦 Deploy (Cloudflare Workers)
+## 📦 Deploy (Cloudflare Workers, automático)
 
-```bash
-npm run cf:deploy   # next build (./out) + wrangler deploy
-```
+Cada push a `main` corre el workflow **CI / Deploy** (`.github/workflows/ci.yml`):
+typecheck → tests → build → dry-run y, si todo pasa, `npm run cf:deploy` + smoke test contra
+producción. Requiere dos secrets en GitHub (Settings → Secrets and variables → Actions):
+`CLOUDFLARE_API_TOKEN` (plantilla "Edit Cloudflare Workers") y `CLOUDFLARE_ACCOUNT_ID`.
+También se puede re-disparar a mano desde la pestaña Actions (*Run workflow*).
+
+Deploy manual de emergencia: `npm run cf:deploy`. `keep_vars: true` evita que un deploy
+borre variables cargadas a mano en el dashboard de Cloudflare.
 
 El Worker sirve los assets estáticos de `./out` y la API bajo `/api/*` en
 `fulbomundial.com.ar` y `www.fulbomundial.com.ar` (ver `routes` en `wrangler.jsonc` y

@@ -20,6 +20,8 @@
     "crons": ["0 2 * * 4", "0 15 * * 3", "0 21 * * *"]
   },
   "workers_dev": true,
+  // No borrar variables cargadas a mano en el dashboard al desplegar desde CI.
+  "keep_vars": true,
   "vars": {
     "APP_URL": "https://fulbomundial.com.ar",
     "NEXT_PUBLIC_APP_URL": "https://fulbomundial.com.ar",
