@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 import { getRequestContext } from "./request-context";
+import { getSigningSecret } from "./secrets";
 
 const COOKIE = "fm_admin";
 const MAX_AGE = 60 * 60 * 24 * 14; // 14 días
 
 function secret() {
-  return process.env.AUTH_SECRET || "dev-insecure-secret-change-me";
+  return getSigningSecret();
 }
 
 function sign(payload: string): string {
@@ -27,9 +28,13 @@ function verify(token: string): boolean {
   return Number.isFinite(exp) && exp > Date.now();
 }
 
-/** Compara la clave ingresada contra ADMIN_PASSWORD (default "pelota"). */
+/**
+ * Compara la clave ingresada contra ADMIN_PASSWORD.
+ * Ya no hay clave por defecto: sin ADMIN_PASSWORD (mín. 8 caracteres) el panel legacy queda cerrado.
+ */
 export function checkAdminPassword(input: string): boolean {
-  const expected = process.env.ADMIN_PASSWORD || "pelota";
+  const expected = process.env.ADMIN_PASSWORD;
+  if (!expected || expected.length < 8 || expected === "pelota") return false;
   const a = Buffer.from(input);
   const b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -57,7 +62,12 @@ export async function endAdminSession() {
 export async function isAdmin(): Promise<boolean> {
   const ctx = getRequestContext();
   const token = ctx?.cookies[COOKIE];
-  return !!token && verify(token);
+  if (!token) return false;
+  try {
+    return verify(token);
+  } catch {
+    return false;
+  }
 }
 
 /** Lanza si no es admin (para usar al inicio de acciones sensibles). */

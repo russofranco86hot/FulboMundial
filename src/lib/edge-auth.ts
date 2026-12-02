@@ -1,4 +1,5 @@
 import type { ContextUser } from "./request-context";
+import { getSigningSecret } from "./secrets";
 
 export const SESSION_COOKIE_NAME = "fm_session";
 const DEFAULT_MAX_AGE = 30 * 24 * 60 * 60; // 30 días
@@ -7,11 +8,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 function getSecretString(): string {
-  return (
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    "fulbomundial-dev-fallback-secret-change-in-prod"
-  );
+  return getSigningSecret();
 }
 
 let cachedKeySecret: string | null = null;
