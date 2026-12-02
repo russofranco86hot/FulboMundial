@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { SuperAdminClient } from "./superadmin-client";
 import { useApiData } from "@/lib/client-api";
 import type { SuperAdminDashboardData } from "@/lib/superadmin";
+import type { BusinessMetrics } from "@/lib/business-metrics";
+import { BusinessPanel } from "./business-panel";
 
 function SuperAdminContent() {
   const searchParams = useSearchParams();
@@ -16,6 +18,7 @@ function SuperAdminContent() {
   const { data, loading } = useApiData<{
     allowed: boolean;
     data?: SuperAdminDashboardData;
+    business?: BusinessMetrics | null;
   }>("/api/page-data/superadmin");
 
   useEffect(() => {
@@ -29,13 +32,16 @@ function SuperAdminContent() {
   }
 
   return (
-    <SuperAdminClient
+    <div className="space-y-6">
+      {data.business && <BusinessPanel metrics={data.business} />}
+      <SuperAdminClient
       data={data.data}
       updated={updated}
       mode={mode}
       deleted={deleted}
       deletedName={deletedName}
-    />
+      />
+    </div>
   );
 }
 

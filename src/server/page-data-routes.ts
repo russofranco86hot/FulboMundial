@@ -1,3 +1,4 @@
+import { loadBusinessMetrics } from "@/lib/business-metrics";
 import { Hono } from "hono";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db, groups, matches, matchThirdHalf, players, results } from "@/db";
@@ -205,8 +206,15 @@ pageDataApp.get("/perfil", async (c) => {
 pageDataApp.get("/superadmin", async (c) => {
   const allowed = await isSuperAdmin();
   if (!allowed) return c.json({ allowed: false });
-  const data = await getSuperAdminDashboardData();
-  return c.json({ allowed: true, data });
+  const [data, business] = await Promise.all([
+    getSuperAdminDashboardData(),
+    // Si las métricas fallan, el panel sigue funcionando sin la sección de negocio.
+    loadBusinessMetrics().catch((err) => {
+      console.error("[superadmin] Error calculando métricas de negocio:", err);
+      return null;
+    }),
+  ]);
+  return c.json({ allowed: true, data, business });
 });
 
 pageDataApp.get("/partido/:id", async (c) => {
