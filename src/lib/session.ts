@@ -1,5 +1,6 @@
 import { getRequestContext, requestCache as cache, type ContextUser } from "./request-context";
-import { db, players, groupMembers, groups, type Player, type Group } from "@/db";
+import { db, players, groupMembers, groups, teams, matches, type Player, type Group } from "@/db";
+import { isAdmin as isLegacyAdmin } from "@/lib/admin";
 import { eq, or, and, sql } from "drizzle-orm";
 import { ensureDbUpgrades, ensureAdminNotifyPreferenceColumn } from "@/lib/db-migrations";
 
@@ -181,6 +182,34 @@ export async function requireGroupAdmin(groupId: number): Promise<void> {
   if (!(await isGroupAdmin(groupId))) {
     throw new Error("No autorizado: se requiere rol de admin en este grupo.");
   }
+}
+
+/**
+ * Autoriza una operación sobre una fila de `teams` resolviendo a qué grupo pertenece
+ * (teams → matches → group). Partidos legacy sin grupo exigen la sesión de admin legacy.
+ * Devuelve el groupId (o null si es legacy). Lanza si la fila no existe o no hay permiso.
+ */
+export async function requireTeamRowAdmin(rowId: number): Promise<number | null> {
+  if (!Number.isInteger(rowId) || rowId <= 0) {
+    throw new Error("Fila de equipo inválida.");
+  }
+  const row = (
+    await db
+      .select({ groupId: matches.groupId })
+      .from(teams)
+      .innerJoin(matches, eq(matches.id, teams.matchId))
+      .where(eq(teams.id, rowId))
+      .limit(1)
+  )[0];
+  if (!row) throw new Error("Fila de equipo no encontrada.");
+  if (row.groupId == null) {
+    if (!(await isLegacyAdmin())) {
+      throw new Error("No autorizado: se requiere sesión de admin.");
+    }
+    return null;
+  }
+  await requireGroupAdmin(row.groupId);
+  return row.groupId;
 }
 
 /**

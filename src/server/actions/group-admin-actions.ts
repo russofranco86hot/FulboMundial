@@ -3,7 +3,7 @@ import { rpcRevalidatePath as revalidatePath } from "../redirect";
 import { rpcRedirect as redirect } from "../redirect";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db, players, matches, signups, teams, results, attendanceLog } from "@/db";
-import { requireGroupAdmin } from "@/lib/session";
+import { requireGroupAdmin, requireTeamRowAdmin } from "@/lib/session";
 import { getCurrentMatch, getStandings, getSelection } from "@/lib/queries";
 import { openNextMatch, closeSignups, recomputeFinalStatuses } from "@/lib/match-actions";
 import { buildBalancedTeams, type TeamPlayer } from "@/lib/teams";
@@ -449,12 +449,15 @@ export async function adminGroupGenerateTeams(formData: FormData) {
 
 export async function adminGroupMoveTeam(rowId: number, team: "A" | "B", groupSlug: string) {
   if (!rowId) return;
+  if (team !== "A" && team !== "B") throw new Error("Equipo inválido.");
+  await requireTeamRowAdmin(rowId);
   await db.update(teams).set({ team }).where(eq(teams.id, rowId));
   refreshGroup(groupSlug);
 }
 
 export async function adminGroupRemoveRow(rowId: number, groupSlug: string) {
   if (!rowId) return;
+  await requireTeamRowAdmin(rowId);
   await db.delete(teams).where(eq(teams.id, rowId));
   refreshGroup(groupSlug);
 }

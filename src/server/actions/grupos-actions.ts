@@ -1,7 +1,7 @@
 
 import { rpcRedirect as redirect } from "../redirect";
 import { rpcRevalidatePath as revalidatePath } from "../redirect";
-import { getSessionUser, getCurrentPlayer, requireGroupAdmin, getPlayerGroupRole } from "@/lib/session";
+import { getSessionUser, getCurrentPlayer, requireGroupAdmin, requireTeamRowAdmin, getPlayerGroupRole } from "@/lib/session";
 import { createGroup } from "@/lib/groups";
 import { db, groupMembers, joinRequests, nameChangeRequests, players, type Group, type Player } from "@/db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -639,6 +639,8 @@ export async function actionPlayerNotifyTransfer(formData: FormData) {
 // ─── Mover o quitar jugador de equipo ─────────────────────────────────────
 export async function actionMoveTeamInGroup(rowId: number, team: "A" | "B", groupSlug?: string) {
   if (!rowId) return;
+  if (team !== "A" && team !== "B") throw new Error("Equipo inválido.");
+  await requireTeamRowAdmin(rowId);
   const { teams } = await import("@/db/schema");
   await db.update(teams).set({ team }).where(eq(teams.id, rowId));
   if (groupSlug) {
@@ -654,6 +656,7 @@ export async function actionMoveTeamInGroup(rowId: number, team: "A" | "B", grou
 
 export async function actionRemoveTeamRowInGroup(rowId: number, groupSlug?: string) {
   if (!rowId) return;
+  await requireTeamRowAdmin(rowId);
   const { teams } = await import("@/db/schema");
   await db.delete(teams).where(eq(teams.id, rowId));
   if (groupSlug) {
