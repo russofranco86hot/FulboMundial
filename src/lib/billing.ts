@@ -118,6 +118,7 @@ export async function activateGroupPro(opts: {
     .select({
       id: groups.id,
       isPro: groups.isPro,
+      proPlan: groups.proPlan,
       proExpiresAt: groups.proExpiresAt,
     })
     .from(groups)
@@ -128,8 +129,12 @@ export async function activateGroupPro(opts: {
     throw new Error(`Grupo #${opts.groupId} no encontrado al activar PRO.`);
   }
 
+  // Un grupo vitalicio nunca pasa a tener vencimiento por comprar un plan temporal.
+  const alreadyLifetime =
+    currentGroup.isPro && currentGroup.proPlan === "pro_lifetime" && !currentGroup.proExpiresAt;
+
   let newExpiresAt: Date | null = null;
-  if (plan.durationDays !== null) {
+  if (plan.durationDays !== null && !alreadyLifetime) {
     const baseDate =
       currentGroup.isPro &&
       currentGroup.proExpiresAt &&
@@ -166,7 +171,7 @@ export async function activateGroupPro(opts: {
     .update(groups)
     .set({
       isPro: true,
-      proPlan: plan.id,
+      proPlan: alreadyLifetime ? "pro_lifetime" : plan.id,
       proExpiresAt: newExpiresAt,
       ...(opts.stripeCustomerId ? { stripeCustomerId: opts.stripeCustomerId } : {}),
       ...(opts.stripeSubscriptionId ? { stripeSubscriptionId: opts.stripeSubscriptionId } : {}),
@@ -376,6 +381,23 @@ export async function verifyAndActivateMercadoPagoPayment(paymentId: string): Pr
       status: payment.status,
       activated: false,
     };
+  }
+
+  // Defensa extra: el plan debe existir, no ser el trial gratuito, y el monto cobrado
+  // tiene que corresponder al precio del plan (tolerancia 5% por redondeos).
+  const plan = PRO_PLANS[planId];
+  const amount = Number(payment.transaction_amount ?? 0);
+  const currency = (payment.currency_id ?? "ARS").toUpperCase();
+  const expected = plan ? (currency === "USD" ? plan.priceUsdCents / 100 : plan.priceArs) : 0;
+  if (!plan || plan.id === "pro_trial_30d" || expected <= 0 || amount < expected * 0.95) {
+    console.error("[billing] Pago MP aprobado pero no coincide con el plan:", {
+      paymentId: payment.id,
+      planId,
+      amount,
+      currency,
+      expected,
+    });
+    return { ok: false, status: "amount_mismatch", activated: false };
   }
 
   const activation = await activateGroupPro({

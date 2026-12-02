@@ -31,6 +31,65 @@ import { openNextMatch, closeSignups } from "@/lib/match-actions";
 import { getCurrentMatch } from "@/lib/queries";
 import { pushToGroupMembers } from "@/lib/push";
 import { formatArt } from "@/lib/time";
+import { getSessionUser } from "@/lib/session";
+import { checkRateLimit } from "@/lib/rate-limit";
+
+/** Exige sesión y aplica el rate limit de IA por usuario. Devuelve un Response si hay que cortar. */
+async function guardAiRequest(): Promise<{ status: 401 | 429; error: string } | null> {
+  const user = await getSessionUser();
+  if (!user) return { status: 401, error: "Tenés que iniciar sesión." };
+  const who = user.email || user.googleId || "anon";
+  if (!(await checkRateLimit("ai", `ai:${who}`))) {
+    return { status: 429, error: "Muchas generaciones seguidas. Esperá un minuto." };
+  }
+  return null;
+}
+
+const clip = (v: unknown, max: number) => String(v ?? "").slice(0, max);
+
+/** Normaliza y acota el input de la crónica para no mandar prompts gigantes a Gemini. */
+function sanitizeChronicleInput(raw: unknown): ChronicleInput {
+  const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const names = (v: unknown) =>
+    (Array.isArray(v) ? v : []).slice(0, 30).map((x) => clip(x, 60));
+  const roles = (v: unknown) =>
+    (Array.isArray(v) ? v : []).slice(0, 30).map((r) => {
+      const o = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+      return {
+        name: clip(o.name, 60),
+        position: o.position == null ? null : clip(o.position, 10),
+        isGoalkeeper: Boolean(o.isGoalkeeper),
+      };
+    });
+  const num = (v: unknown) => Math.max(0, Math.min(99, Math.floor(Number(v) || 0)));
+  const style = ["relator", "picante", "periodista"].includes(String(b.style))
+    ? (b.style as ChronicleInput["style"])
+    : "relator";
+  return {
+    matchDate: clip(b.matchDate, 40) || new Date().toISOString(),
+    teamAName: clip(b.teamAName, 40) || "Equipo A",
+    teamBName: clip(b.teamBName, 40) || "Equipo B",
+    scoreA: num(b.scoreA),
+    scoreB: num(b.scoreB),
+    playersA: names(b.playersA),
+    playersB: names(b.playersB),
+    playerRolesA: roles(b.playerRolesA),
+    playerRolesB: roles(b.playerRolesB),
+    scorers: (Array.isArray(b.scorers) ? b.scorers : []).slice(0, 30).map((x) => {
+      const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+      return {
+        name: clip(o.name, 60),
+        goals: num(o.goals),
+        assists: num(o.assists),
+        team: o.team === "B" ? ("B" as const) : ("A" as const),
+      };
+    }),
+    style,
+    customNotes: b.customNotes == null ? undefined : clip(b.customNotes, 1500),
+    appUrl: b.appUrl == null ? undefined : clip(b.appUrl, 200),
+    groupName: b.groupName == null ? undefined : clip(b.groupName, 60),
+  };
+}
 
 export const apiRoutesApp = new Hono();
 
@@ -123,7 +182,9 @@ apiRoutesApp.post("/billing/checkout", async (c) => {
 // ─── Chronicle & TTS ────────────────────────────────────────────────────────
 apiRoutesApp.post("/chronicle", async (c) => {
   try {
-    const body: ChronicleInput = await c.req.json();
+    const blocked = await guardAiRequest();
+    if (blocked) return c.json({ error: blocked.error }, blocked.status);
+    const body = sanitizeChronicleInput(await c.req.json());
     const result = await generateMatchChronicle(body);
     return c.json(result);
   } catch (error) {
@@ -169,8 +230,10 @@ function splitIntoChunks(text: string, maxLen = 200): string[] {
 
 apiRoutesApp.post("/chronicle/tts", async (c) => {
   try {
+    const blocked = await guardAiRequest();
+    if (blocked) return c.json({ ok: false, error: blocked.error }, blocked.status);
     const body = (await c.req.json()) as { text?: string; style?: string };
-    const rawText = String(body.text || "").trim();
+    const rawText = String(body.text || "").trim().slice(0, 2000);
     if (!rawText) {
       return c.json({ error: "Texto vacío" }, 400);
     }
@@ -215,19 +278,47 @@ apiRoutesApp.post("/push/subscribe", async (c) => {
       return c.json({ error: "Suscripción inválida" }, 400);
     }
 
+    if (
+      typeof sub.endpoint !== "string" ||
+      sub.endpoint.length > 1000 ||
+      !sub.endpoint.startsWith("https://") ||
+      typeof sub.keys?.p256dh !== "string" ||
+      typeof sub.keys?.auth !== "string"
+    ) {
+      return c.json({ error: "Suscripción inválida" }, 400);
+    }
+    const keys = { p256dh: sub.keys.p256dh.slice(0, 200), auth: sub.keys.auth.slice(0, 100) };
+
     const player = await getCurrentPlayer();
 
-    await db
-      .insert(pushSubscriptions)
-      .values({
-        endpoint: sub.endpoint,
-        keys: sub.keys,
-        playerId: player?.id ?? null,
-      })
-      .onConflictDoUpdate({
-        target: pushSubscriptions.endpoint,
-        set: { keys: sub.keys, playerId: player?.id ?? null },
-      });
+    // Un endpoint ya asociado a otro jugador no se puede "robar": solo se refrescan las claves
+    // si es del mismo jugador o no tenía dueño. (Un navegador que cambia de cuenta debe
+    // desuscribirse primero, lo que hace PushManager al cerrar sesión.)
+    const existing = (
+      await db
+        .select({ playerId: pushSubscriptions.playerId })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.endpoint, sub.endpoint))
+        .limit(1)
+    )[0];
+
+    if (!existing) {
+      await db
+        .insert(pushSubscriptions)
+        .values({ endpoint: sub.endpoint, keys, playerId: player?.id ?? null })
+        .onConflictDoNothing();
+    } else if (existing.playerId == null || existing.playerId === player?.id) {
+      await db
+        .update(pushSubscriptions)
+        .set({ keys, playerId: player?.id ?? existing.playerId })
+        .where(eq(pushSubscriptions.endpoint, sub.endpoint));
+    } else if (player) {
+      // El mismo navegador ahora lo usa otra persona logueada: reasignamos (tiene las claves).
+      await db
+        .update(pushSubscriptions)
+        .set({ keys, playerId: player.id })
+        .where(eq(pushSubscriptions.endpoint, sub.endpoint));
+    }
 
     return c.json({ ok: true });
   } catch (e) {
@@ -243,7 +334,19 @@ apiRoutesApp.post("/push/unsubscribe", async (c) => {
     if (!endpoint) {
       return c.json({ error: "Falta endpoint" }, 400);
     }
-    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
+    // Solo el dueño de la suscripción (o una sin dueño) puede borrarla.
+    const player = await getCurrentPlayer();
+    const existing = (
+      await db
+        .select({ playerId: pushSubscriptions.playerId })
+        .from(pushSubscriptions)
+        .where(eq(pushSubscriptions.endpoint, String(endpoint)))
+        .limit(1)
+    )[0];
+    if (existing && existing.playerId != null && existing.playerId !== player?.id) {
+      return c.json({ error: "No autorizado" }, 403);
+    }
+    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, String(endpoint)));
     return c.json({ ok: true });
   } catch (e) {
     console.error("[push/unsubscribe]", e);
