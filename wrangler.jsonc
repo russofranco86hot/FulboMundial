@@ -10,6 +10,11 @@
     "html_handling": "drop-trailing-slash"
   },
   "observability": { "enabled": true },
+  // Rate limiting nativo de Cloudflare (src/lib/rate-limit.ts). period solo admite 10 o 60 segundos.
+  "ratelimits": [
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "AI_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 6, "period": 60 } }
+  ],
   // Reemplazan a vercel.json "crons" (horarios en UTC, igual que en Vercel)
   "triggers": {
     "crons": ["0 2 * * 4", "0 15 * * 3", "0 21 * * *"]

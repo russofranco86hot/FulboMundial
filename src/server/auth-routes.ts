@@ -8,8 +8,39 @@ import {
 import { getRequestContext, runWithRequestContext, type ContextUser } from "@/lib/request-context";
 import { getCurrentPlayer, getSessionUser } from "@/lib/session";
 import { isSuperAdmin } from "@/lib/superadmin";
+import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+
+const TOO_MANY = "Demasiados intentos. Esperá un minuto y probá de nuevo.";
 
 export const authApp = new Hono();
+
+const OAUTH_STATE_COOKIE = "fm_oauth_state";
+
+function oauthStateCookie(value: string, reqUrl: string, maxAge: number): string {
+  const host = new URL(reqUrl).hostname;
+  const parts = [
+    `${OAUTH_STATE_COOKIE}=${value}`,
+    "Path=/api/auth",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAge}`,
+  ];
+  if (reqUrl.startsWith("https://")) parts.push("Secure");
+  // Mismo criterio que la cookie de sesión: compartida entre apex, www y api.
+  if (host === "fulbomundial.com.ar" || host.endsWith(".fulbomundial.com.ar")) {
+    parts.push("Domain=.fulbomundial.com.ar");
+  }
+  return parts.join("; ");
+}
+
+function getCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return undefined;
+}
 
 function safeOriginForOAuth(reqUrl: string): string {
   const url = new URL(reqUrl);
@@ -45,6 +76,15 @@ authApp.post("/login", async (c) => {
 
     if (!email || !password) {
       return c.json({ ok: false, error: "Por favor ingresá tu correo y contraseña." }, 400);
+    }
+
+    const ip = clientIp(c.req.raw);
+    const [ipOk, emailOk] = await Promise.all([
+      checkRateLimit("auth", `login-ip:${ip}`),
+      checkRateLimit("auth", `login-email:${email}`),
+    ]);
+    if (!ipOk || !emailOk) {
+      return c.json({ ok: false, error: TOO_MANY }, 429);
     }
 
     const player = await verifyCredentials(email, password);
@@ -87,11 +127,17 @@ authApp.post("/register", async (c) => {
     if (!name || !email || !password) {
       return c.json({ ok: false, error: "Por favor completá todos los campos obligatorios." }, 400);
     }
+    if (!(await checkRateLimit("auth", `register-ip:${clientIp(c.req.raw)}`))) {
+      return c.json({ ok: false, error: TOO_MANY }, 429);
+    }
+    if (name.length > 60 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ ok: false, error: "Revisá el nombre y el correo." }, 400);
+    }
     if (password !== confirmPassword) {
       return c.json({ ok: false, error: "Las contraseñas no coinciden." }, 400);
     }
-    if (password.length < 6) {
-      return c.json({ ok: false, error: "La contraseña debe tener al menos 6 caracteres." }, 400);
+    if (password.length < 8 || password.length > 200) {
+      return c.json({ ok: false, error: "La contraseña debe tener entre 8 y 200 caracteres." }, 400);
     }
 
     const res = await registerOrSetPassword({ name, email, password });
@@ -136,7 +182,8 @@ authApp.get("/google", async (c) => {
   const origin = safeOriginForOAuth(c.req.url);
   const redirectUri = `${origin}/api/auth/callback/google`;
 
-  const stateObj = { callbackUrl: cb, nonce: crypto.randomUUID() };
+  const nonce = crypto.randomUUID();
+  const stateObj = { callbackUrl: cb, nonce };
   const state = btoa(JSON.stringify(stateObj)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
   const googleAuthUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
@@ -147,6 +194,9 @@ authApp.get("/google", async (c) => {
   googleAuthUrl.searchParams.set("prompt", "select_account");
   googleAuthUrl.searchParams.set("state", state);
 
+  // El nonce viaja también en una cookie: el callback solo acepta un state emitido a este
+  // navegador (evita login-CSRF, donde un atacante te hace entrar con SU cuenta).
+  c.header("Set-Cookie", oauthStateCookie(nonce, c.req.url, 600));
   return c.redirect(googleAuthUrl.toString());
 });
 
@@ -170,15 +220,23 @@ authApp.get("/callback/google", async (c) => {
   const errParam = c.req.query("error");
 
   let cb = "/grupos";
+  let stateNonce: string | undefined;
   if (stateParam) {
     try {
       const b64 = stateParam.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (stateParam.length % 4)) % 4);
-      const parsed = JSON.parse(atob(b64)) as { callbackUrl?: string };
+      const parsed = JSON.parse(atob(b64)) as { callbackUrl?: string; nonce?: string };
       cb = safeCallbackUrl(parsed.callbackUrl, "/grupos");
+      stateNonce = typeof parsed.nonce === "string" ? parsed.nonce : undefined;
     } catch {}
   }
 
   const origin = safeOriginForOAuth(c.req.url);
+  const cookieNonce = getCookie(c.req.header("cookie"), OAUTH_STATE_COOKIE);
+  c.header("Set-Cookie", oauthStateCookie("", c.req.url, 0), { append: true });
+
+  if (!errParam && code && (!stateNonce || !cookieNonce || stateNonce !== cookieNonce)) {
+    return c.redirect(`${origin}/login?error=oauth_state_mismatch`);
+  }
 
   if (errParam || !code) {
     return c.redirect(`${origin}/login?error=${encodeURIComponent(errParam || "oauth_failed")}`);
@@ -229,6 +287,10 @@ authApp.get("/callback/google", async (c) => {
     if (!profile || (!profile.email && !profile.sub)) {
       return c.redirect(`${origin}/login?error=google_profile_missing`);
     }
+    // Los jugadores se vinculan por email: solo aceptamos emails que Google verificó.
+    if (profile.email && profile.email_verified === false) {
+      return c.redirect(`${origin}/login?error=google_email_unverified`);
+    }
 
     const sessionUser: ContextUser = {
       name: typeof profile.name === "string" ? profile.name : null,
@@ -246,7 +308,7 @@ authApp.get("/callback/google", async (c) => {
     );
 
     const jwt = await signSessionJwt(sessionUser);
-    c.header("Set-Cookie", createSessionCookieHeader(jwt, c.req.url));
+    c.header("Set-Cookie", createSessionCookieHeader(jwt, c.req.url), { append: true });
 
     return c.redirect(`${origin}${cb}`);
   } catch (err) {

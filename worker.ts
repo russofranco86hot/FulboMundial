@@ -6,6 +6,7 @@ import { pageDataApp } from "@/server/page-data-routes";
 import { apiRoutesApp, runScheduledCron } from "@/server/api-routes";
 import { extractTokenFromRequest, verifySessionJwt } from "@/lib/edge-auth";
 import { parseCookiesHeader, runWithRequestContext } from "@/lib/request-context";
+import { setRateLimitBindings } from "@/lib/rate-limit";
 
 type WorkerEnv = Record<string, unknown> & {
   APP_URL?: string;
@@ -171,6 +172,7 @@ export default {
     ctx: any
   ) {
     syncEnvToProcess(env);
+    setRateLimitBindings(env);
     return app.fetch(request, env, ctx);
   },
 
