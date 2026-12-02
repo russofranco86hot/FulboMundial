@@ -88,6 +88,26 @@ dispararlos a mano.
 
 ---
 
+## 🗄️ Migraciones de base de datos
+
+El esquema vive en `src/db/schema.ts` y los cambios se versionan como SQL en `./drizzle`:
+
+1. Editá `src/db/schema.ts`.
+2. `npm run db:generate -- --name descripcion_corta` → genera `drizzle/NNNN_descripcion_corta.sql`.
+   Revisalo y commitealo junto con el cambio de código.
+3. Al hacer push a `main`, el CI corre `npm run db:migrate` **antes** del deploy (necesita el secret
+   `DATABASE_URL` en GitHub). Cada migración corre en una transacción; si falla, no se despliega.
+
+Reglas: migraciones **aditivas** (agregar tablas/columnas con default) para que el código viejo siga
+andando durante el deploy; para renombrar o borrar, hacerlo en dos pasos. `npm run db:check`
+compara la base real con el esquema sin tocar nada. `db:push` queda solo para bases locales.
+
+La migración `0000_baseline` es el esquema completo a diciembre 2026: en una base existente sin
+historial solo se verifica y se marca como aplicada. Las migraciones anteriores están archivadas en
+`docs/legacy-migrations/`.
+
+---
+
 ## 🧠 Las dos reglas centrales (están centralizadas y comentadas)
 
 - **Selección por prioridad** → [`src/lib/selection.ts`](./src/lib/selection.ts).
@@ -126,8 +146,7 @@ borre variables cargadas a mano en el dashboard de Cloudflare.
 
 El Worker sirve los assets estáticos de `./out` y la API bajo `/api/*` en
 `fulbomundial.com.ar` y `www.fulbomundial.com.ar` (ver `routes` en `wrangler.jsonc` y
-[`DEPLOY_DOMAIN_SETUP.md`](./DEPLOY_DOMAIN_SETUP.md)). Los cambios de schema se aplican con
-`npm run db:push` apuntando a la `DATABASE_URL` de producción.
+[`DEPLOY_DOMAIN_SETUP.md`](./DEPLOY_DOMAIN_SETUP.md)). Los cambios de schema se aplican con migraciones (ver abajo).
 
 ---
 

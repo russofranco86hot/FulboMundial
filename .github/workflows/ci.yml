@@ -58,6 +58,15 @@ jobs:
             echo "::error::Faltan los secrets CLOUDFLARE_API_TOKEN y/o CLOUDFLARE_ACCOUNT_ID (GitHub → Settings → Secrets and variables → Actions)."
             exit 1
           fi
+      - name: Migraciones de base de datos
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::warning::Sin secret DATABASE_URL: no se aplican migraciones (cargalo en GitHub → Settings → Secrets → Actions)."
+            exit 0
+          fi
+          npm run db:migrate
       - name: Build + deploy a Cloudflare Workers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
