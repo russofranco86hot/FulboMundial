@@ -540,7 +540,9 @@ export async function executeMatchReminderCron() {
   let sentPostMatch = 0;
   let sentTrialWarnings = 0;
 
-  const in3Days = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+  // Avisos de vencimiento de PRO: trial (todos los días de los últimos 3) y planes pagos
+  // (a los 7, 3 y 1 días, para no mandar una push diaria). El cron corre una vez por día.
+  const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const expiringGroups = await db
     .select({
       id: groups.id,
@@ -553,9 +555,8 @@ export async function executeMatchReminderCron() {
     .where(
       and(
         eq(groups.isPro, true),
-        eq(groups.proPlan, "pro_trial_30d"),
         gte(groups.proExpiresAt, now),
-        lte(groups.proExpiresAt, in3Days)
+        lte(groups.proExpiresAt, in7Days)
       )
     );
 
@@ -565,12 +566,23 @@ export async function executeMatchReminderCron() {
       1,
       Math.ceil((new Date(g.proExpiresAt).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
     );
-    await pushToGroupMembers(g.id, {
-      title: `⚠️ ¡Quedan ${diffDays} días de tu Pase Capitán PRO en ${g.name}!`,
-      body: `Tu temporada de prueba está por vencer. Cumplido el plazo pasarás al plan gratis. ¡Asegurá el pase para todo el equipo!`,
-      url: `/grupos/${g.slug}/pro`,
-      tag: `trial-expire-${g.id}`,
-    });
+    const isTrial = g.proPlan === "pro_trial_30d";
+    if (isTrial ? diffDays > 3 : ![7, 3, 1].includes(diffDays)) continue;
+
+    const when = diffDays === 1 ? "mañana" : `en ${diffDays} días`;
+    await pushToGroupMembers(g.id, isTrial
+      ? {
+          title: `⚠️ ¡Quedan ${diffDays} días de tu Pase Capitán PRO en ${g.name}!`,
+          body: `Tu temporada de prueba está por vencer. Cumplido el plazo pasarás al plan gratis. ¡Asegurá el pase para todo el equipo!`,
+          url: `/grupos/${g.slug}/pro`,
+          tag: `trial-expire-${g.id}`,
+        }
+      : {
+          title: `⏳ El PRO de ${g.name} vence ${when}`,
+          body: `Renovalo para no perder el historial completo, las estadísticas y las crónicas. No se cobra solo: entrá y elegí el plan.`,
+          url: `/grupos/${g.slug}/pro`,
+          tag: `pro-expire-${g.id}`,
+        });
     sentTrialWarnings++;
   }
 
