@@ -553,9 +553,23 @@ pageDataApp.get("/group/:groupSlug/pro", async (c) => {
       console.warn("[page-data/pro] Error verificando payment_id:", err);
     }
   }
+  // Vuelta del checkout de suscripción: MP agrega preapproval_id. Se verifica contra la API.
+  const preapprovalId = c.req.query("preapproval_id");
+  if (preapprovalId && /^[A-Za-z0-9_-]{6,64}$/.test(preapprovalId)) {
+    try {
+      const { syncMercadoPagoPreapproval } = await import("@/lib/billing");
+      await syncMercadoPagoPreapproval(preapprovalId);
+    } catch (err) {
+      console.warn("[page-data/pro] Error verificando preapproval_id:", err);
+    }
+  }
   const group = (await getGroupBySlug(acc.group.slug)) ?? acc.group;
+  const canManage = await isGroupAdmin(group.id);
   return c.json({
     group,
+    autoRenew: Boolean((group as { mpPreapprovalId?: string | null }).mpPreapprovalId),
+    canManageSubscription: canManage,
+    payerEmail: acc.player?.email ?? null,
     superAdmin: acc.isSuperAdmin,
     proActive: isGroupPro(group),
   });

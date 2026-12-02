@@ -19,6 +19,10 @@ import {
   activateGroupPro,
   deactivateGroupProBySubscription,
   verifyStripeWebhookSignature,
+  createMercadoPagoSubscription,
+  syncMercadoPagoPreapproval,
+  processMercadoPagoAuthorizedPayment,
+  SUBSCRIBABLE_PLANS,
 } from "@/lib/billing";
 import { PRO_PLANS, type ProPlanId } from "@/lib/plans";
 import {
@@ -99,6 +103,8 @@ const checkoutSchema = z.object({
   groupSlug: z.string().min(1),
   planId: z.enum(["pro_monthly", "pro_annual", "pro_lifetime"]).default("pro_annual"),
   provider: z.enum(["mercadopago", "stripe"]).default("mercadopago"),
+  autoRenew: z.boolean().default(false),
+  payerEmail: z.string().email().max(254).optional(),
 });
 
 apiRoutesApp.post("/billing/checkout", async (c) => {
@@ -117,7 +123,7 @@ apiRoutesApp.post("/billing/checkout", async (c) => {
       );
     }
 
-    const { groupSlug, planId, provider } = parsed.data;
+    const { groupSlug, planId, provider, autoRenew, payerEmail } = parsed.data;
     const group = await getGroupBySlug(groupSlug);
     if (!group) {
       return c.json({ error: "Grupo no encontrado." }, 404);
@@ -130,6 +136,31 @@ apiRoutesApp.post("/billing/checkout", async (c) => {
     const frontendOrigin =
       process.env.APP_URL ||
       (reqOrigin.includes("localhost") ? reqOrigin : "https://fulbomundial.com.ar");
+
+    if (provider === "mercadopago" && autoRenew) {
+      if (!SUBSCRIBABLE_PLANS.includes(planId as ProPlanId)) {
+        return c.json({ error: "La renovación automática es solo para los planes mensual y anual." }, 400);
+      }
+      const email = payerEmail || player.email;
+      if (!email) {
+        return c.json({ error: "Indicá el email de tu cuenta de Mercado Pago." }, 400);
+      }
+      const result = await createMercadoPagoSubscription({
+        groupId: group.id,
+        groupSlug: group.slug,
+        groupName: group.name,
+        playerId: player.id,
+        payerEmail: email.toLowerCase(),
+        planId: planId as ProPlanId,
+        origin: frontendOrigin,
+      });
+      return c.json({
+        ok: true,
+        provider: "mercadopago",
+        checkoutUrl: result.checkoutUrl,
+        preapprovalId: result.preapprovalId,
+      });
+    }
 
     if (provider === "mercadopago") {
       const result = await createMercadoPagoPreference({
@@ -393,7 +424,13 @@ async function handleMercadoPagoNotification(req: Request) {
       body.data?.id || url.searchParams.get("data.id") || url.searchParams.get("id") || ""
     ).trim();
 
-    if (!dataId || (topic && !topic.includes("payment"))) {
+    if (!dataId) {
+      return { status: 200 as const, payload: { received: true, ignored: true } };
+    }
+    const isSubscription = topic === "subscription_preapproval" || topic === "preapproval";
+    const isRecurringCharge = topic === "subscription_authorized_payment";
+    // Ojo: "subscription_authorized_payment" contiene "payment"; se rutea antes que los pagos comunes.
+    if (!isSubscription && !isRecurringCharge && topic && !topic.includes("payment")) {
       return { status: 200 as const, payload: { received: true, ignored: true } };
     }
 
@@ -413,6 +450,14 @@ async function handleMercadoPagoNotification(req: Request) {
       };
     }
 
+    if (isSubscription) {
+      const result = await syncMercadoPagoPreapproval(dataId);
+      return { status: 200 as const, payload: { received: true, ...result } };
+    }
+    if (isRecurringCharge) {
+      const result = await processMercadoPagoAuthorizedPayment(dataId);
+      return { status: 200 as const, payload: { received: true, ...result } };
+    }
     const result = await verifyAndActivateMercadoPagoPayment(dataId);
     return { status: 200 as const, payload: { received: true, ...result } };
   } catch (err) {
@@ -561,6 +606,7 @@ export async function executeMatchReminderCron() {
       slug: groups.slug,
       proExpiresAt: groups.proExpiresAt,
       proPlan: groups.proPlan,
+      mpPreapprovalId: groups.mpPreapprovalId,
     })
     .from(groups)
     .where(
@@ -578,6 +624,8 @@ export async function executeMatchReminderCron() {
       Math.ceil((new Date(g.proExpiresAt).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
     );
     const isTrial = g.proPlan === "pro_trial_30d";
+    // Con renovación automática no hay nada que avisar: Mercado Pago cobra solo.
+    if (!isTrial && g.mpPreapprovalId) continue;
     if (isTrial ? diffDays > 3 : ![7, 3, 1].includes(diffDays)) continue;
 
     const when = diffDays === 1 ? "mañana" : `en ${diffDays} días`;

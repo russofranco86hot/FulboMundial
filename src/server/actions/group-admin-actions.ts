@@ -1115,3 +1115,14 @@ export async function adminGroupStartNewChampionship(formData: FormData) {
   redirect(`/grupos/${groupSlug}/historial?newChampionship=1`);
 }
 
+
+// ─── Renovación automática (Mercado Pago) ─────────────────────────────────
+export async function adminGroupCancelAutoRenew(formData: FormData) {
+  const groupId = Number(formData.get("groupId"));
+  const groupSlug = String(formData.get("groupSlug") || "");
+  await requireGroupAdmin(groupId);
+  const { cancelMercadoPagoSubscription } = await import("@/lib/billing");
+  const res = await cancelMercadoPagoSubscription(groupId);
+  refreshGroup(groupSlug);
+  return res;
+}

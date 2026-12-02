@@ -19,6 +19,9 @@ type ProPageData = {
   };
   superAdmin: boolean;
   proActive: boolean;
+  autoRenew?: boolean;
+  canManageSubscription?: boolean;
+  payerEmail?: string | null;
 };
 
 function GroupProContent() {
@@ -79,6 +82,20 @@ function GroupProContent() {
         </div>
       )}
 
+      {status === "subscribed" && (
+        <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/40 p-4 text-sm font-semibold text-emerald-900 dark:text-emerald-200 flex items-start gap-3">
+          <CheckCircle2 className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" size={22} />
+          <div>
+            <p className="font-black">¡Suscripción creada!</p>
+            <p className="text-xs opacity-90 mt-0.5">
+              {proActive
+                ? "El PRO está activo y se va a renovar solo. Podés cancelarlo cuando quieras desde esta pantalla."
+                : "Mercado Pago está procesando el primer cobro. Cuando se acredite, el PRO se activa solo (puede tardar unos minutos)."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {status === "pending" && (
         <div className="rounded-2xl bg-amber-500/15 border border-amber-500/40 p-4 text-sm font-semibold text-amber-900 dark:text-amber-200 flex items-start gap-3">
           <Clock className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" size={22} />
@@ -104,6 +121,10 @@ function GroupProContent() {
       )}
 
       <PricingPaywall
+        groupId={group.id}
+        autoRenew={data.autoRenew}
+        canManageSubscription={data.canManageSubscription}
+        defaultPayerEmail={data.payerEmail}
         groupSlug={group.slug}
         groupName={group.name}
         isPro={proActive}

@@ -20,7 +20,14 @@ import {
 } from "@/lib/plans";
 
 interface PricingPaywallProps {
+  groupId?: number;
   groupSlug: string;
+  /** El grupo tiene una suscripción de Mercado Pago activa. */
+  autoRenew?: boolean;
+  /** El usuario es admin del grupo (puede cancelar la renovación). */
+  canManageSubscription?: boolean;
+  /** Email del usuario logueado, para precargar el de Mercado Pago. */
+  defaultPayerEmail?: string | null;
   groupName: string;
   isPro: boolean;
   proPlan?: string | null;
@@ -29,6 +36,10 @@ interface PricingPaywallProps {
 }
 
 export function PricingPaywall({
+  groupId,
+  autoRenew = false,
+  canManageSubscription = false,
+  defaultPayerEmail,
   groupSlug,
   groupName,
   isPro,
@@ -41,6 +52,31 @@ export function PricingPaywall({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const activePlan = PRO_PLANS[selectedPlan];
+  const subscribable = selectedPlan === "pro_monthly" || selectedPlan === "pro_annual";
+  const [wantsAutoRenew, setWantsAutoRenew] = useState(false);
+  const [payerEmail, setPayerEmail] = useState(defaultPayerEmail ?? "");
+  const [cancelling, setCancelling] = useState(false);
+  const [autoRenewActive, setAutoRenewActive] = useState(autoRenew);
+  const useAutoRenew = subscribable && wantsAutoRenew;
+
+  async function handleCancelAutoRenew() {
+    if (!groupId) return;
+    if (!window.confirm("¿Cancelar la renovación automática? El PRO sigue activo hasta su vencimiento y no se vuelve a cobrar.")) return;
+    setCancelling(true);
+    setErrorMsg(null);
+    try {
+      const { callRpc } = await import("@/lib/client-api");
+      const fd = new FormData();
+      fd.set("groupId", String(groupId));
+      fd.set("groupSlug", groupSlug);
+      await callRpc("group-admin", "adminGroupCancelAutoRenew", [fd]);
+      setAutoRenewActive(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "No se pudo cancelar la renovación automática.");
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   async function handleCheckout() {
     setErrorMsg(null);
@@ -53,6 +89,8 @@ export function PricingPaywall({
           groupSlug,
           planId: selectedPlan,
           provider: "mercadopago",
+          autoRenew: useAutoRenew,
+          ...(useAutoRenew && payerEmail.trim() ? { payerEmail: payerEmail.trim() } : {}),
         }),
       });
 
@@ -237,6 +275,58 @@ export function PricingPaywall({
           </div>
         )}
 
+        {autoRenewActive && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-3.5 text-xs">
+            <span className="font-bold text-emerald-200">
+              🔁 Renovación automática activa: Mercado Pago cobra solo al vencer cada período.
+            </span>
+            {canManageSubscription && (
+              <button
+                type="button"
+                onClick={handleCancelAutoRenew}
+                disabled={cancelling}
+                className="shrink-0 rounded-xl border border-white/30 px-3 py-1.5 font-bold text-white hover:bg-white/10 disabled:opacity-60"
+              >
+                {cancelling ? "Cancelando…" : "Cancelar renovación"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {subscribable && !autoRenewActive && (
+          <div className="space-y-2.5 rounded-2xl border border-white/15 bg-white/5 p-3.5">
+            <label className="flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                checked={wantsAutoRenew}
+                onChange={(e) => setWantsAutoRenew(e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-500"
+              />
+              <span className="text-sm">
+                <span className="block font-black">Renovación automática</span>
+                <span className="block text-xs text-zinc-300">
+                  Mercado Pago cobra {activePlan.priceArsFormatted} {selectedPlan === "pro_annual" ? "cada año" : "cada mes"} y el
+                  PRO nunca se corta. La cancelás cuando quieras desde acá.
+                </span>
+              </span>
+            </label>
+            {wantsAutoRenew && (
+              <label className="block space-y-1 text-xs">
+                <span className="font-bold text-zinc-200">Email de tu cuenta de Mercado Pago</span>
+                <input
+                  type="email"
+                  value={payerEmail}
+                  onChange={(e) => setPayerEmail(e.target.value)}
+                  placeholder="el que usás para entrar a Mercado Pago"
+                  className="w-full rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-zinc-400"
+                  autoComplete="email"
+                />
+                <span className="block text-zinc-400">Tiene que ser el mismo con el que vas a pagar.</span>
+              </label>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           disabled={loading}
@@ -249,7 +339,10 @@ export function PricingPaywall({
             </>
           ) : (
             <>
-              <CreditCard size={20} /> Pagar con Mercado Pago ({activePlan.priceArsFormatted})
+              <CreditCard size={20} />{" "}
+              {useAutoRenew
+                ? `Suscribirme con Mercado Pago (${activePlan.priceArsFormatted})`
+                : `Pagar con Mercado Pago (${activePlan.priceArsFormatted})`}
             </>
           )}
         </button>
@@ -268,7 +361,8 @@ export function PricingPaywall({
           <Link href="/terminos" className="underline hover:text-white">
             Términos y Condiciones
           </Link>
-          . No se renueva solo. Tenés 10 días para arrepentirte con reintegro total.
+          . {useAutoRenew ? "Se renueva solo hasta que la canceles." : "No se renueva solo."} Tenés 10 días para
+          arrepentirte con reintegro total.
         </p>
       </div>
 

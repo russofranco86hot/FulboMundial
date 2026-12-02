@@ -113,8 +113,11 @@ export default function TerminosPage() {
           </ul>
           <p>
             Los precios incluyen impuestos y pueden cambiar; un cambio nunca afecta un período ya pagado.
-            Los planes <strong>no se renuevan automáticamente</strong>: antes del vencimiento te avisamos
-            para que decidas si renovar.
+            Por defecto los planes <strong>no se renuevan solos</strong>: antes del vencimiento te avisamos
+            para que decidas. Si al pagar elegís la <strong>renovación automática</strong> (mensual o anual),
+            Mercado Pago cobra el mismo plan al terminar cada período hasta que la canceles. La podés cancelar
+            en cualquier momento desde la sección PRO del grupo (la ve el administrador) o desde tu cuenta de
+            Mercado Pago; el período ya pagado se mantiene hasta su vencimiento.
           </p>
         </Section>
 
@@ -130,7 +133,7 @@ export default function TerminosPage() {
           <ul className="list-disc space-y-1 pl-5">
             <li>
               <strong>Arrepentimiento:</strong> dentro de los 10 días corridos desde el pago, reintegro total
-              (art. 34 de la Ley 24.240). Usá el botón de arriba.
+              (art. 34 de la Ley 24.240). Usá el botón de arriba. Vale también para cada renovación automática.
             </li>
             <li>
               <strong>Cobros duplicados o errores:</strong> si se te cobró dos veces o el PRO no se activó, te

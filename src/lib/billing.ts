@@ -208,6 +208,181 @@ export async function deactivateGroupProBySubscription(opts: {
 }
 
 /**
+ * Defensa extra contra pagos que no corresponden al plan: el plan debe existir, no ser el trial
+ * gratuito, y el monto cobrado tiene que corresponder al precio (tolerancia 5% por redondeos).
+ */
+export function isAmountValidForPlan(planId: string, amount: number, currency: string): boolean {
+  const plan = PRO_PLANS[planId as ProPlanId];
+  if (!plan || plan.id === "pro_trial_30d") return false;
+  const expected = currency.toUpperCase() === "USD" ? plan.priceUsdCents / 100 : plan.priceArs;
+  return expected > 0 && Number(amount) >= expected * 0.95;
+}
+
+// ─── Suscripciones de Mercado Pago (renovación automática) ─────────────────
+// Docs: "Suscripciones sin plan asociado con pago pendiente" (POST /preapproval con
+// status "pending" → init_point). Webhooks: subscription_preapproval (alta/baja) y
+// subscription_authorized_payment (cada cobro), activados en Tus integraciones.
+
+export const SUBSCRIBABLE_PLANS: ProPlanId[] = ["pro_monthly", "pro_annual"];
+
+type SubscriptionRef = { groupId: number; playerId: number | null; planId: ProPlanId; kind: "sub" };
+
+export function parseSubscriptionRef(raw: unknown): SubscriptionRef | null {
+  try {
+    const ref = (typeof raw === "string" ? JSON.parse(raw) : raw) as Partial<SubscriptionRef>;
+    const groupId = Number(ref?.groupId);
+    if (ref?.kind !== "sub" || !groupId || !SUBSCRIBABLE_PLANS.includes(ref.planId as ProPlanId)) return null;
+    return { groupId, playerId: ref.playerId ? Number(ref.playerId) : null, planId: ref.planId as ProPlanId, kind: "sub" };
+  } catch {
+    return null;
+  }
+}
+
+function mpToken(): string {
+  const token = process.env.MP_ACCESS_TOKEN;
+  if (!token) throw new Error("Mercado Pago no está configurado (falta MP_ACCESS_TOKEN).");
+  return token;
+}
+
+async function mpRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`https://api.mercadopago.com${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${mpToken()}`,
+      "Content-Type": "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Mercado Pago ${init.method ?? "GET"} ${path.split("?")[0]} → ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  }
+  return (await res.json()) as T;
+}
+
+/** Crea la suscripción y devuelve el link donde el usuario autoriza el cobro en Mercado Pago. */
+export async function createMercadoPagoSubscription(opts: {
+  groupId: number;
+  groupSlug: string;
+  groupName: string;
+  playerId: number;
+  payerEmail: string;
+  planId: ProPlanId;
+  origin: string;
+}): Promise<{ checkoutUrl: string; preapprovalId: string }> {
+  if (!SUBSCRIBABLE_PLANS.includes(opts.planId)) {
+    throw new Error("La renovación automática está disponible solo para los planes mensual y anual.");
+  }
+  const plan = PRO_PLANS[opts.planId];
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || opts.origin).replace(/\/$/, "");
+  const ref: SubscriptionRef = { groupId: opts.groupId, playerId: opts.playerId, planId: plan.id, kind: "sub" };
+
+  const data = await mpRequest<{ id: string; init_point: string; sandbox_init_point?: string }>("/preapproval", {
+    method: "POST",
+    headers: { "X-Idempotency-Key": `mp-sub-${opts.groupId}-${plan.id}-${Date.now()}` },
+    body: JSON.stringify({
+      reason: `FulboMundial PRO ${plan.name} — ${opts.groupName}`.slice(0, 120),
+      external_reference: JSON.stringify(ref),
+      payer_email: opts.payerEmail,
+      auto_recurring: {
+        frequency: plan.id === "pro_annual" ? 12 : 1,
+        frequency_type: "months",
+        transaction_amount: plan.priceArs,
+        currency_id: "ARS",
+      },
+      back_url: `${appUrl}/grupos/${opts.groupSlug}/pro?status=subscribed&provider=mercadopago`,
+      status: "pending",
+    }),
+  });
+
+  const checkoutUrl =
+    process.env.MP_USE_SANDBOX === "true" && data.sandbox_init_point ? data.sandbox_init_point : data.init_point;
+  return { checkoutUrl, preapprovalId: data.id };
+}
+
+type MpPreapproval = { id: string; status: string; external_reference?: string | number | null };
+
+/**
+ * Sincroniza el estado de una suscripción (webhook subscription_preapproval o vuelta del checkout).
+ * authorized → el grupo queda con renovación automática; cancelled/paused → se la quita
+ * (el PRO sigue hasta su vencimiento).
+ */
+export async function syncMercadoPagoPreapproval(preapprovalId: string): Promise<{ status: string; groupId: number | null }> {
+  const pre = await mpRequest<MpPreapproval>(`/preapproval/${encodeURIComponent(preapprovalId)}`);
+  const ref = parseSubscriptionRef(pre.external_reference);
+  if (!ref) return { status: "ignored", groupId: null };
+
+  if (pre.status === "authorized") {
+    await db.update(groups).set({ mpPreapprovalId: pre.id }).where(eq(groups.id, ref.groupId));
+  } else if (pre.status === "cancelled" || pre.status === "paused") {
+    await db
+      .update(groups)
+      .set({ mpPreapprovalId: null })
+      .where(sql`${groups.id} = ${ref.groupId} AND ${groups.mpPreapprovalId} = ${pre.id}`);
+  }
+  return { status: pre.status, groupId: ref.groupId };
+}
+
+/** Procesa un cobro recurrente (webhook subscription_authorized_payment) y extiende el PRO. */
+export async function processMercadoPagoAuthorizedPayment(authorizedPaymentId: string): Promise<{
+  ok: boolean;
+  status: string;
+  activated?: boolean;
+  alreadyProcessed?: boolean;
+}> {
+  const inv = await mpRequest<{
+    id: number | string;
+    preapproval_id: string;
+    currency_id?: string;
+    transaction_amount?: string | number;
+    status?: string;
+    payment?: { id?: number | string; status?: string } | null;
+  }>(`/authorized_payments/${encodeURIComponent(authorizedPaymentId)}`);
+
+  if (inv.payment?.status !== "approved" || !inv.payment.id) {
+    return { ok: true, status: inv.payment?.status ?? inv.status ?? "unknown", activated: false };
+  }
+
+  // La referencia confiable es la de la suscripción, que creamos nosotros.
+  const pre = await mpRequest<MpPreapproval>(`/preapproval/${encodeURIComponent(inv.preapproval_id)}`);
+  const ref = parseSubscriptionRef(pre.external_reference);
+  if (!ref) return { ok: false, status: "unknown_reference", activated: false };
+
+  const amount = Number(inv.transaction_amount ?? 0);
+  const currency = (inv.currency_id ?? "ARS").toUpperCase();
+  if (!isAmountValidForPlan(ref.planId, amount, currency)) {
+    console.error("[billing] Cobro de suscripción que no coincide con el plan:", { id: inv.id, ref, amount, currency });
+    return { ok: false, status: "amount_mismatch", activated: false };
+  }
+
+  // Mismo externalEventId que usa el webhook de "payment": si llegan los dos, se procesa una vez.
+  const activation = await activateGroupPro({
+    provider: "mercadopago",
+    externalEventId: `mp_payment_${inv.payment.id}`,
+    paymentId: String(inv.payment.id),
+    groupId: ref.groupId,
+    playerId: ref.playerId,
+    planId: ref.planId,
+    amount,
+    currency,
+    mpPreapprovalId: pre.id,
+    rawPayload: { authorizedPaymentId: inv.id, preapprovalId: pre.id, status: inv.payment.status },
+  });
+  return { ok: true, status: "approved", activated: activation.ok, alreadyProcessed: activation.alreadyProcessed };
+}
+
+/** Cancela la renovación automática de un grupo (el PRO pagado sigue hasta su vencimiento). */
+export async function cancelMercadoPagoSubscription(groupId: number): Promise<{ cancelled: boolean }> {
+  const [g] = await db.select({ pre: groups.mpPreapprovalId }).from(groups).where(eq(groups.id, groupId)).limit(1);
+  if (!g?.pre) return { cancelled: false };
+  await mpRequest(`/preapproval/${encodeURIComponent(g.pre)}`, {
+    method: "PUT",
+    body: JSON.stringify({ status: "cancelled" }),
+  });
+  await db.update(groups).set({ mpPreapprovalId: null }).where(eq(groups.id, groupId));
+  return { cancelled: true };
+}
+
+/**
  * Crea una preferencia de pago en Mercado Pago (Checkout Pro) para el grupo.
  */
 export async function createMercadoPagoPreference(opts: {
@@ -383,19 +558,14 @@ export async function verifyAndActivateMercadoPagoPayment(paymentId: string): Pr
     };
   }
 
-  // Defensa extra: el plan debe existir, no ser el trial gratuito, y el monto cobrado
-  // tiene que corresponder al precio del plan (tolerancia 5% por redondeos).
-  const plan = PRO_PLANS[planId];
   const amount = Number(payment.transaction_amount ?? 0);
   const currency = (payment.currency_id ?? "ARS").toUpperCase();
-  const expected = plan ? (currency === "USD" ? plan.priceUsdCents / 100 : plan.priceArs) : 0;
-  if (!plan || plan.id === "pro_trial_30d" || expected <= 0 || amount < expected * 0.95) {
+  if (!isAmountValidForPlan(planId, amount, currency)) {
     console.error("[billing] Pago MP aprobado pero no coincide con el plan:", {
       paymentId: payment.id,
       planId,
       amount,
       currency,
-      expected,
     });
     return { ok: false, status: "amount_mismatch", activated: false };
   }
