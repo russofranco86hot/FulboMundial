@@ -9,8 +9,30 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { UserHeader } from "@/components/user-header";
 
 export const metadata: Metadata = {
-  title: "FulboMundial",
-  description: "Organizá tus partidos de fútbol con amigos: anotarse, equipos, historial y estadísticas.",
+  metadataBase: new URL("https://fulbomundial.com.ar"),
+  title: {
+    default: "FulboMundial — Organizá el fútbol con amigos",
+    template: "%s · FulboMundial",
+  },
+  description:
+    "Organizá tus partidos de fútbol con amigos: lista con prioridad, equipos parejos, resultados, estadísticas y votaciones.",
+  applicationName: "FulboMundial",
+  openGraph: {
+    type: "website",
+    locale: "es_AR",
+    url: "/",
+    siteName: "FulboMundial",
+    title: "FulboMundial — El fútbol con amigos, organizado solo",
+    description:
+      "Lista de anotados, suplentes, equipos parejos, resultados y estadísticas. Gratis, con 30 días de PRO.",
+    images: [{ url: "/og-image.jpg", width: 1200, height: 630, alt: "FulboMundial" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "FulboMundial — El fútbol con amigos, organizado solo",
+    description: "Lista, equipos parejos, resultados y estadísticas para tu fútbol de amigos.",
+    images: ["/og-image.jpg"],
+  },
   manifest: "/manifest.json",
   icons: {
     icon: [
