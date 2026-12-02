@@ -29,6 +29,15 @@ const DEFAULT_OWNER_EMAILS = [
   "russofranco86@hotmail.com",
 ];
 
+/** Emails con permisos de dueño (hardcodeados + SUPERADMIN_EMAILS). */
+export function getSuperAdminEmails(): Set<string> {
+  const envEmails = (process.env.SUPERADMIN_EMAILS || "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return new Set([...DEFAULT_OWNER_EMAILS, ...envEmails]);
+}
+
 /**
  * Determina si el usuario actual es el dueño / SuperAdmin de la plataforma FulboMundial.
  */
@@ -36,12 +45,7 @@ export async function isSuperAdmin(): Promise<boolean> {
   const user = await getSessionUser();
   if (!user) return false;
 
-  const envEmails = (process.env.SUPERADMIN_EMAILS || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-
-  const allowedEmails = new Set([...DEFAULT_OWNER_EMAILS, ...envEmails]);
+  const allowedEmails = getSuperAdminEmails();
 
   if (user.email && allowedEmails.has(user.email.toLowerCase().trim())) {
     return true;

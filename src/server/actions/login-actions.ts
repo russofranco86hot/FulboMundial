@@ -25,8 +25,8 @@ export async function actionRegisterCredentials(params: {
     return { error: "Las contraseñas no coinciden." };
   }
 
-  if (password.length < 6) {
-    return { error: "La contraseña debe tener al menos 6 caracteres." };
+  if (password.length < 8 || password.length > 200) {
+    return { error: "La contraseña debe tener entre 8 y 200 caracteres." };
   }
 
   const res = await registerOrSetPassword({ name, email, password });

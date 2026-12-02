@@ -272,8 +272,8 @@ export function LoginForm({
               <input
                 type="password"
                 name="password"
-                placeholder="Mínimo 6 caracteres"
-                minLength={6}
+                placeholder="Mínimo 8 caracteres"
+                minLength={8}
                 className="input w-full pl-9 py-2 text-sm"
                 required
               />
@@ -290,7 +290,7 @@ export function LoginForm({
                 type="password"
                 name="confirmPassword"
                 placeholder="Repetir contraseña"
-                minLength={6}
+                minLength={8}
                 className="input w-full pl-9 py-2 text-sm"
                 required
               />

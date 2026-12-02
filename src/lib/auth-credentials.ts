@@ -2,7 +2,9 @@ import { scryptSync, timingSafeEqual } from "node:crypto";
 import { db, players } from "@/db";
 import { eq, sql } from "drizzle-orm";
 
-const PBKDF2_ITERATIONS = 50000;
+// 100k es el máximo que admite crypto.subtle en Cloudflare Workers. Los hashes viejos
+// (50k) siguen verificando porque las iteraciones se guardan en el propio hash.
+const PBKDF2_ITERATIONS = 100000;
 const encoder = new TextEncoder();
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -181,8 +183,8 @@ export async function registerOrSetPassword(params: {
   const normalizedEmail = params.email.toLowerCase().trim();
   const name = params.name.trim();
 
-  if (params.password.length < 6) {
-    return { ok: false, error: "La contraseña debe tener al menos 6 caracteres." };
+  if (params.password.length < 8) {
+    return { ok: false, error: "La contraseña debe tener al menos 8 caracteres." };
   }
 
   // Verificar si ya tiene contraseña registrada
@@ -202,6 +204,16 @@ export async function registerOrSetPassword(params: {
     console.warn("Error checking existing creds:", err);
   }
 
+  // Los emails de dueño nunca se pueden reclamar por registro con contraseña:
+  // el superadmin se determina por email y no verificamos la casilla.
+  const { getSuperAdminEmails } = await import("./superadmin");
+  if (getSuperAdminEmails().has(normalizedEmail)) {
+    return {
+      ok: false,
+      error: "Este correo no puede registrarse con contraseña. Iniciá sesión con Google.",
+    };
+  }
+
   // Buscar si ya existe el jugador en la tabla players
   const existingPlayer = (
     await db
@@ -210,6 +222,17 @@ export async function registerOrSetPassword(params: {
       .where(sql`lower(${players.email}) = ${normalizedEmail}`)
       .limit(1)
   )[0];
+
+  // Si el jugador ya está vinculado a una cuenta de Google, la única prueba de que
+  // el email es de quien se registra es entrar con Google. Sin esto, cualquiera podría
+  // ponerle contraseña a la cuenta de otro y entrar como él.
+  if (existingPlayer?.googleId) {
+    return {
+      ok: false,
+      error:
+        "Este correo ya está vinculado a una cuenta de Google. Iniciá sesión con Google.",
+    };
+  }
 
   let targetPlayerId: number;
 
@@ -240,8 +263,7 @@ export async function registerOrSetPassword(params: {
   await db.execute(sql`
     INSERT INTO player_credentials (player_id, email, password_hash, created_at)
     VALUES (${targetPlayerId}, ${normalizedEmail}, ${passHash}, NOW())
-    ON CONFLICT (email) DO UPDATE
-    SET password_hash = ${passHash}, player_id = ${targetPlayerId}
+    ON CONFLICT (email) DO NOTHING
   `);
 
   return { ok: true, playerId: targetPlayerId };
