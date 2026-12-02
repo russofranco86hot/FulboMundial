@@ -5,7 +5,7 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), browsing-topics=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.fulbomundial.com.ar https://accounts.google.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'self' https://accounts.google.com https://www.mercadopago.com.ar https://www.mercadopago.com https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://www.mercadopago.com.ar https://checkout.stripe.com
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.fulbomundial.com.ar https://accounts.google.com https://cloudflareinsights.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'self' https://accounts.google.com https://www.mercadopago.com.ar https://www.mercadopago.com https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://www.mercadopago.com.ar https://checkout.stripe.com
 
 /sw.js
   Cache-Control: public, max-age=0, must-revalidate
