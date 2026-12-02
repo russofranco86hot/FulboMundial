@@ -1,0 +1,99 @@
+// Lógica núcleo sin DB: selección por prioridad, armado de equipos, fechas ART y rating.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { computeSelection } from "../src/lib/selection";
+import { buildBalancedTeams, type TeamPlayer } from "../src/lib/teams";
+import { nextMatchDate, signupWindow, formatArt } from "../src/lib/time";
+import { suggestRating } from "../src/lib/rating";
+
+test("selección: juegan los de mayor prioridad sin importar el orden de anotación", () => {
+  const base = new Date("2026-06-20T12:00:00Z").getTime();
+  const signups = Array.from({ length: 12 }, (_, i) => ({
+    playerId: i + 1,
+    priorityOrder: i + 1,
+    signupAt: new Date(base + (12 - i) * 1000),
+  }));
+  const sel = computeSelection(signups, 10);
+  const playing = sel.filter((s) => s.status === "playing").map((s) => s.playerId);
+  assert.deepEqual(playing, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const subs = sel.filter((s) => s.status === "substitute");
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].substituteIndex, 1);
+  assert.equal(subs[0].playerId, 11);
+});
+
+test("selección: con misma prioridad desempata la hora de anotación", () => {
+  const sel = computeSelection(
+    [
+      { playerId: 100, priorityOrder: 8, signupAt: new Date("2026-06-20T11:00:00Z") },
+      { playerId: 101, priorityOrder: 8, signupAt: new Date("2026-06-20T10:00:00Z") },
+    ],
+    1
+  );
+  assert.equal(sel[0].playerId, 101);
+});
+
+test("equipos: 5 vs 5 parejos con un arquero por lado", () => {
+  const stars = [5, 4.5, 4, 3.5, 3, 2.5, 2, 2, 4, 3];
+  const players: TeamPlayer[] = stars.map((s, i) => ({
+    playerId: i + 1,
+    name: `P${i}`,
+    stars: s,
+    isGoalkeeper: i === 6 || i === 7,
+    isGuest: false,
+  }));
+  const split = buildBalancedTeams(players, 42);
+  assert.equal(split.teamA.length, 5);
+  assert.equal(split.teamB.length, 5);
+  assert.equal(split.teamA.filter((p) => p.isGoalkeeper).length, 1);
+  assert.equal(split.teamB.filter((p) => p.isGoalkeeper).length, 1);
+  assert.ok(split.diff <= 0.4, `Δprom=${split.diff}`);
+});
+
+test("equipos: con 11 jugadores reparte 6 vs 5 y promedios parejos", () => {
+  const players: TeamPlayer[] = Array.from({ length: 11 }, (_, i) => ({
+    playerId: i + 1,
+    name: `P${i}`,
+    stars: 3 + ((i % 5) - 2) * 0.5,
+    isGoalkeeper: i < 2,
+    isGuest: false,
+  }));
+  const split = buildBalancedTeams(players, 7);
+  assert.deepEqual([split.teamA.length, split.teamB.length].sort(), [5, 6]);
+  assert.ok(split.diff <= 0.3, `Δprom=${split.diff}`);
+});
+
+test("equipos: todos los jugadores quedan asignados exactamente una vez", () => {
+  for (const n of [6, 8, 10, 12, 14]) {
+    const players: TeamPlayer[] = Array.from({ length: n }, (_, i) => ({
+      playerId: i + 1,
+      name: `P${i}`,
+      stars: 1 + (i % 5),
+      isGoalkeeper: false,
+      isGuest: false,
+    }));
+    const split = buildBalancedTeams(players, n);
+    const ids = [...split.teamA, ...split.teamB].map((p) => Number(p.playerId)).sort((a, b) => a - b);
+    assert.deepEqual(ids, players.map((p) => p.playerId));
+  }
+});
+
+test("rating: sugiere subir/bajar solo con suficiente muestra y respeta el tope", () => {
+  assert.equal(suggestRating({ won: 2, drawn: 0, lost: 1 }, 3), null);
+  const up = suggestRating({ won: 9, drawn: 1, lost: 2 }, 3);
+  assert.ok(up && up.direction === "up" && up.delta >= 0.5);
+  const down = suggestRating({ won: 1, drawn: 1, lost: 8 }, 4);
+  assert.ok(down && down.direction === "down" && down.delta <= -0.5);
+  assert.equal(suggestRating({ won: 5, drawn: 2, lost: 5 }, 3), null);
+  assert.equal(suggestRating({ won: 20, drawn: 0, lost: 0 }, 5), null);
+});
+
+test("fechas ART: partido 22:00, cierre 24 h antes, apertura miércoles previo 23:00", () => {
+  const md = nextMatchDate(new Date("2026-06-21T15:00:00Z"));
+  assert.match(formatArt(md, "HH:mm"), /22:00/);
+  const { opensAt, closesAt } = signupWindow(md);
+  // Desde 6364a17 la lista cierra exactamente 24 h antes del partido.
+  assert.equal(md.getTime() - closesAt.getTime(), 24 * 60 * 60 * 1000);
+  assert.equal(formatArt(opensAt, "HH:mm"), "23:00");
+  assert.ok(opensAt.getTime() < closesAt.getTime());
+});

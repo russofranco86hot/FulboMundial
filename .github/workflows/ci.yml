@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests (lógica + seguridad, sin DB)
+        run: npm test
+      - name: Build estático
+        run: npx next build
+      - name: Validar config del Worker (wrangler dry-run)
+        run: npx wrangler deploy --dry-run --outdir .wrangler/dry-run

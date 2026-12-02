@@ -5,101 +5,86 @@ selección de titulares/suplentes **por prioridad**, armado de equipos balancead
 resultados, historial y **notificaciones push**. Toda la interfaz está en
 **español rioplatense**.
 
-Stack: **Next.js 15 (App Router) + TypeScript + Tailwind**, **Neon Postgres**
-con **Drizzle ORM**, **Auth.js (NextAuth v5)** con Google, **Web Push (VAPID)** y
-**Vercel Cron**.
+Stack: **Next.js 15 exportado estático** (`./out`) + **API en un Cloudflare Worker con Hono**
+(`worker.ts`), **Neon Postgres** con **Drizzle ORM**, sesiones **JWT HS256 con Web Crypto**
+(Google OAuth + email/contraseña), **Web Push (VAPID)**, **Cron Triggers de Cloudflare**,
+cobros con **Mercado Pago** y **Stripe**. Producción: <https://fulbomundial.com.ar>.
 
 ---
 
-## 🚀 Puesta en marcha rápida (local)
+## 🚀 Puesta en marcha (local)
 
 ```bash
 npm install
-cp .env.example .env.local      # completá las variables (ver abajo)
-npm run icons                   # genera los íconos PWA (ya vienen incluidos)
-npm run db:push                 # crea las tablas en Neon (o: npm run db:generate + migrate)
-npm run db:seed                 # carga los 21 jugadores + primer partido
-npm run dev                     # http://localhost:3000
+cp .env.example .dev.vars        # variables para `wrangler dev` (ver abajo)
+npm run db:push                  # crea/actualiza las tablas en Neon
+npm run db:seed                  # opcional: datos de ejemplo
+npm run cf:preview               # build estático + Worker local en http://localhost:8787
 ```
 
-Para producción: `npm run build && npm start`.
+`npm run dev` levanta solo el front de Next (sin API); para probar todo usá `cf:preview`.
+
+### Calidad
+
+```bash
+npm run typecheck   # TypeScript estricto
+npm test            # tests de lógica y seguridad (node:test, sin DB)
+npm run check       # typecheck + tests + build + dry-run de wrangler (lo mismo que corre CI)
+```
+
+El CI (`.github/workflows/ci.yml`) corre `npm run check` en cada push y PR.
 
 ---
 
 ## 🔑 Variables de entorno
 
-Todas se documentan en [`.env.example`](./.env.example). Cargalas en **Vercel →
-Project → Settings → Environment Variables**.
+Todas están documentadas en [`.env.example`](./.env.example). En producción, las
+**secretas** se cargan con `wrangler secret put NOMBRE` (o en el dashboard de Cloudflare →
+Worker → Settings → Variables), y las públicas están en `vars` de `wrangler.jsonc`.
 
 | Variable | Para qué |
 |---|---|
-| `DATABASE_URL` | Connection string de **Neon** (con `?sslmode=require`). |
-| `AUTH_SECRET` | Secreto de Auth.js. Generalo con `npx auth secret`. |
-| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | Credenciales OAuth de Google. |
-| `NEXTAUTH_URL` | URL pública de la app (en local `http://localhost:3000`). |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Claves Web Push. |
-| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | La clave **pública** VAPID (la usa el navegador). |
-| `ADMIN_PASSWORD` | Clave del panel de admin (default **`pelota`**). |
-| `CRON_SECRET` | Protege los endpoints de cron. |
+| `DATABASE_URL` | Connection string de **Neon** (`?sslmode=require`). |
+| `AUTH_SECRET` | **Obligatoria.** Firma las sesiones. `openssl rand -hex 32`. Si falta, se deriva una de `DATABASE_URL` y se loguea un error. |
+| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | OAuth de Google. |
+| `SUPERADMIN_EMAILS` | Emails extra con permisos de dueño (separados por coma). |
+| `ADMIN_PASSWORD` | Panel legacy `/admin`. Mínimo 8 caracteres; **sin ella el panel queda cerrado**. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` / `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | Web Push. |
+| `CRON_SECRET` | Protege los endpoints HTTP de cron. |
+| `MP_ACCESS_TOKEN` / `MP_WEBHOOK_SECRET` | Mercado Pago. El webhook además re-consulta cada pago en la API de MP y valida monto y plan. |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Stripe. |
+| `GEMINI_API_KEY` | Crónicas con IA (opcional; sin ella usa plantillas locales). |
+| `RESEND_API_KEY` / `EMAIL_FROM` | Emails transaccionales. |
 
 ---
 
-## 🐘 Neon Postgres
+## 🛡️ Seguridad (resumen)
 
-1. Creá un proyecto en [neon.tech](https://neon.tech) y copiá la **connection
-   string** (rol → *Pooled connection*).
-2. Pegala en `DATABASE_URL`.
-3. Creá el esquema: `npm run db:push` (aplica el schema directo) **o**
-   `npm run db:generate` para regenerar SQL en `drizzle/` y aplicarlo con tu
-   herramienta de migraciones.
-4. Sembrá los datos: `npm run db:seed`.
-
-El cliente usa el driver **serverless HTTP** de Neon, ideal para Vercel.
-
----
-
-## 🔐 Google OAuth (login de jugadores)
-
-1. [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services →
-   Credentials → Create OAuth client ID → Web application**.
-2. **Authorized JavaScript origins**: `http://localhost:3000` y tu dominio de Vercel.
-3. **Authorized redirect URIs**:
-   - `http://localhost:3000/api/auth/callback/google`
-   - `https://TU-DOMINIO.vercel.app/api/auth/callback/google`
-4. Copiá *Client ID* y *Client secret* a `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET`.
-
-**Vínculo jugador ↔ Google:** el primer login crea una sesión, pero el jugador no
-queda asociado hasta que el **admin** carga su **email de Google** en el panel
-(*Admin → Jugadores → campo email*). Mientras tanto ve la pantalla
-“Esperá a que el admin te vincule”.
+- **RPC** (`src/server/rpc.ts`): cada módulo tiene una política (`user`, `legacy-admin`,
+  `superadmin`, `public`) que se aplica **antes** de ejecutar la acción; además cada acción
+  valida su rol en el grupo. Los errores internos (SQL, red) no se devuelven al cliente.
+- **Rate limiting** nativo de Cloudflare (`ratelimits` en `wrangler.jsonc`) en login,
+  registro, acciones públicas y endpoints de IA.
+- **Registro con contraseña**: no se puede reclamar un email ya vinculado a Google ni un
+  email de dueño. Contraseñas PBKDF2-SHA256 con 100k iteraciones.
+- **Google OAuth**: `state` atado a una cookie (anti login-CSRF) y solo emails verificados.
+- **CSP** sin `unsafe-eval` (`public/_headers`).
 
 ---
 
-## 🔔 Web Push (VAPID)
+## ⏰ Cron (Cloudflare Cron Triggers)
 
-1. Generá el par de claves: `npx web-push generate-vapid-keys --json`.
-2. Cargá `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, y repetí la pública en
-   `NEXT_PUBLIC_VAPID_PUBLIC_KEY`. `VAPID_SUBJECT` es un `mailto:`.
-3. En la app, tocá **“Activar notificaciones”** para suscribirte.
+Definidos en `wrangler.jsonc` → `triggers.crons` y despachados por `runScheduledCron`
+(`src/server/api-routes.ts`). Argentina es UTC−3 fijo.
 
-> **iPhone/iOS:** las notificaciones push **solo** funcionan si la app está
-> **instalada** (Compartir → “Agregar a inicio”). La app avisa esto en pantalla.
+| Tarea | Hora ART | Cron (UTC) |
+|---|---|---|
+| Abrir lista + avisar | Miér 23:00 | `0 2 * * 4` |
+| Cerrar lista + lista final | Miér 12:00 | `0 15 * * 3` |
+| Recordatorios (24 h antes, día del partido, votos post-partido, vencimiento PRO) | Todos los días 18:00 | `0 21 * * *` |
 
----
-
-## ⏰ Vercel Cron
-
-Definidos en [`vercel.json`](./vercel.json). Argentina es **UTC−3 fijo** (sin
-horario de verano), así que las horas son estables:
-
-| Tarea | Hora ART | Cron (UTC) | Endpoint |
-|---|---|---|---|
-| Abrir lista + avisar | Miér 23:00 | `0 2 * * 4` | `/api/cron/open-signups` |
-| Cerrar lista + lista final | Miér 12:00 | `0 15 * * 3` | `/api/cron/close-signups` |
-| Recordatorio del partido | Miér 18:00 | `0 21 * * 3` | `/api/cron/match-reminder` |
-
-Vercel manda el header `Authorization: Bearer $CRON_SECRET`; los endpoints lo
-verifican y devuelven **401** si no coincide.
+También existen como `GET /api/cron/*` con `Authorization: Bearer $CRON_SECRET` para
+dispararlos a mano.
 
 ---
 
@@ -115,34 +100,29 @@ verifican y devuelven **401** si no coincide.
   aleatoriedad controlada (genera varias candidatas y elige la más pareja).
   Modular para enchufar un LLM más adelante.
 
-Test rápido de la lógica (sin DB): `npx tsx scripts/test-logic.ts`.
+Tests de esta lógica: [`tests/logic.test.ts`](./tests/logic.test.ts) (`npm test`).
 
 ---
 
-## 👑 Panel de admin (clave `pelota`)
+## 👑 Administración
 
-`/admin` → ingresás la clave (`ADMIN_PASSWORD`). Se guarda en una cookie firmada
-httpOnly. Desde ahí podés modificar **todo**:
-
-- **Jugadores:** crear/editar/eliminar, histórico, arquero, **estrellas (0–5,
-  medias)**, marcar invitado, **vincular email de Google**, **reordenar el
-  ranking** (▲▼).
-- **Partido:** abrir/crear, cerrar/reabrir la lista, anotar/quitar jugadores a
-  mano, **generar equipos balanceados**, editar equipos (cambiar de lado /
-  quitar), **agregar invitados**, y **publicar equipos** (push).
-- **Resultado:** cargar marcador A–B (calcula G/E/P y registra asistencia),
-  editable después.
-- **Push:** mensaje libre a todos.
+- **Admin de grupo**: `/grupos/<slug>/admin` (rol `admin` en el grupo o creador).
+- **Dueño de la plataforma**: `/superadmin` (emails en `SUPERADMIN_EMAILS`).
+- **Panel legacy** `/admin`: redirige al admin del grupo fundador; el login con clave solo
+  funciona si `ADMIN_PASSWORD` está configurada.
 
 ---
 
-## 📦 Deploy en Vercel
+## 📦 Deploy (Cloudflare Workers)
 
-1. Importá el repo en Vercel.
-2. Cargá todas las variables de entorno.
-3. Deploy. Vercel detecta los cron de `vercel.json` automáticamente.
-4. Post-deploy (una vez): corré las migraciones (`db:push`) y el seed (`db:seed`)
-   apuntando a la `DATABASE_URL` de producción.
+```bash
+npm run cf:deploy   # next build (./out) + wrangler deploy
+```
+
+El Worker sirve los assets estáticos de `./out` y la API bajo `/api/*` en
+`fulbomundial.com.ar` y `www.fulbomundial.com.ar` (ver `routes` en `wrangler.jsonc` y
+[`DEPLOY_DOMAIN_SETUP.md`](./DEPLOY_DOMAIN_SETUP.md)). Los cambios de schema se aplican con
+`npm run db:push` apuntando a la `DATABASE_URL` de producción.
 
 ---
 
