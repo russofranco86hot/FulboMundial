@@ -222,6 +222,14 @@ export function LoginForm({
             <LogIn size={16} />
             <span>{loginPending ? "Ingresando..." : "Iniciar sesión"}</span>
           </button>
+          <p className="text-center">
+            <a
+              href="/login/recuperar"
+              className="text-xs font-semibold text-pitch-600 hover:underline dark:text-pitch-400"
+            >
+              ¿Olvidaste tu contraseña?
+            </a>
+          </p>
         </form>
       )}
 

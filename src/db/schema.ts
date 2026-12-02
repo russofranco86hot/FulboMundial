@@ -476,3 +476,23 @@ export const rateLimits = pgTable("rate_limits", {
   windowStart: timestamp("window_start", { withTimezone: true }).notNull().defaultNow(),
   count: integer("count").notNull().default(0),
 });
+
+// ─── password_reset_tokens (recuperación de contraseña por email) ─────────
+// Se guarda solo el hash SHA-256 del token; el token en claro viaja únicamente en el email.
+export const passwordResetTokens = pgTable(
+  "password_reset_tokens",
+  {
+    id: serial("id").primaryKey(),
+    playerId: integer("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    tokenUniq: uniqueIndex("password_reset_token_uniq").on(t.tokenHash),
+    byPlayer: index("password_reset_player_idx").on(t.playerId),
+  })
+);

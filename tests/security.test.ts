@@ -202,3 +202,63 @@ test("OAuth Google: el callback rechaza un state que no emitió este navegador",
   assert.equal(bad.status, 302);
   assert.match(bad.headers.get("location") || "", /oauth_state_mismatch/);
 });
+
+// ─── Recuperar contraseña ────────────────────────────────────────────────────
+import {
+  generateResetToken,
+  hashResetToken,
+  isValidTokenFormat,
+  renderPasswordResetEmail,
+} from "../src/lib/password-reset";
+
+test("reset: tokens aleatorios de 64 hex, hash determinístico y distinto del token", async () => {
+  const a = generateResetToken();
+  const b = generateResetToken();
+  assert.ok(isValidTokenFormat(a) && isValidTokenFormat(b));
+  assert.notEqual(a, b);
+  const h = await hashResetToken(a);
+  assert.equal(h, await hashResetToken(a));
+  assert.notEqual(h, a);
+  assert.equal(isValidTokenFormat("../../etc"), false);
+  assert.equal(isValidTokenFormat(a.toUpperCase()), false);
+});
+
+test("reset: el email no permite inyectar HTML con el nombre", () => {
+  const mail = renderPasswordResetEmail({ name: '<script>x</script>"', link: "https://x/y?token=ab" });
+  assert.equal(mail.html.includes("<script>"), false);
+  assert.match(mail.html, /token=ab/);
+});
+
+async function post(path: string, body: unknown) {
+  const res = await worker.fetch(
+    new Request(`http://localhost${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "cf-connecting-ip": `10.0.0.${Math.random()}` },
+      body: JSON.stringify(body),
+    }),
+    {},
+    { waitUntil() {} }
+  );
+  return { status: res.status, body: (await res.json()) as { ok: boolean; error?: string } };
+}
+
+test("reset: sin proveedor de correo avisa que no está disponible (sin tocar la DB)", async () => {
+  delete process.env.RESEND_API_KEY;
+  delete process.env.BREVO_API_KEY;
+  const r = await post("/api/auth/forgot-password", { email: "alguien@example.com" });
+  assert.equal(r.status, 503);
+  assert.match(r.body.error || "", /admin/);
+  assert.equal((await post("/api/auth/forgot-password", { email: "no-es-email" })).status, 400);
+});
+
+test("reset: token inválido o contraseñas distintas se rechazan", async () => {
+  const bad = await post("/api/auth/reset-password", { token: "abc", password: "12345678", confirmPassword: "12345678" });
+  assert.equal(bad.status, 400);
+  const mismatch = await post("/api/auth/reset-password", {
+    token: "a".repeat(64),
+    password: "12345678",
+    confirmPassword: "87654321",
+  });
+  assert.equal(mismatch.status, 400);
+  assert.match(mismatch.body.error || "", /no coinciden/);
+});

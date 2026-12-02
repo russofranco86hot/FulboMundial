@@ -14,6 +14,11 @@ export type EmailPayload = {
  * 3. Mailgun / Generic HTTP API.
  * 4. Fallback a log seguro en servidor si no hay API key configurada todavía.
  */
+/** true si hay un proveedor real de correo configurado (si no, sendEmail solo simula). */
+export function isEmailConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY || process.env.BREVO_API_KEY);
+}
+
 export async function sendEmail(payload: EmailPayload): Promise<{ ok: boolean; messageId?: string; error?: string }> {
   const recipients = Array.isArray(payload.to) ? payload.to : [payload.to];
   const validRecipients = recipients

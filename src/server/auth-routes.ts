@@ -9,6 +9,9 @@ import { getRequestContext, runWithRequestContext, type ContextUser } from "@/li
 import { getCurrentPlayer, getSessionUser } from "@/lib/session";
 import { isSuperAdmin } from "@/lib/superadmin";
 import { checkRateLimit, clientIp } from "@/lib/rate-limit";
+import { requestPasswordReset, resetPasswordWithToken } from "@/lib/password-reset";
+import { db, players } from "@/db";
+import { sql } from "drizzle-orm";
 
 const TOO_MANY = "Demasiados intentos. Esperá un minuto y probá de nuevo.";
 
@@ -156,6 +159,85 @@ authApp.post("/register", async (c) => {
   } catch (err) {
     console.error("[POST /api/auth/register] Error:", err);
     return c.json({ ok: false, error: "Error registrando la cuenta." }, 500);
+  }
+});
+
+// ─── Recuperar contraseña ───────────────────────────────────────────────────
+authApp.post("/forgot-password", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { email?: string };
+    const email = String(body.email || "").trim().toLowerCase();
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ ok: false, error: "Ingresá un correo válido." }, 400);
+    }
+    const [ipOk, emailOk] = await Promise.all([
+      checkRateLimit("auth", `forgot-ip:${clientIp(c.req.raw)}`),
+      checkRateLimit("auth", `forgot-email:${email}`),
+    ]);
+    if (!ipOk || !emailOk) return c.json({ ok: false, error: TOO_MANY }, 429);
+
+    const appUrl = safeOriginForOAuth(c.req.url);
+    const res = await requestPasswordReset(email, appUrl);
+    if (!res.ok) {
+      return c.json(
+        {
+          ok: false,
+          error:
+            "La recuperación por correo todavía no está disponible. Pedile al admin de tu grupo que te genere una clave nueva.",
+        },
+        503
+      );
+    }
+    // Misma respuesta exista o no la cuenta: no revela qué emails están registrados.
+    return c.json({
+      ok: true,
+      message: "Si ese correo tiene una cuenta con contraseña, te mandamos un link para restablecerla.",
+    });
+  } catch (err) {
+    console.error("[POST /api/auth/forgot-password] Error:", err);
+    return c.json({ ok: false, error: "No se pudo procesar el pedido. Probá de nuevo." }, 500);
+  }
+});
+
+authApp.post("/reset-password", async (c) => {
+  try {
+    if (!(await checkRateLimit("auth", `reset-ip:${clientIp(c.req.raw)}`))) {
+      return c.json({ ok: false, error: TOO_MANY }, 429);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      token?: string;
+      password?: string;
+      confirmPassword?: string;
+    };
+    const token = String(body.token || "").trim();
+    const password = String(body.password || "");
+    if (password !== String(body.confirmPassword || "")) {
+      return c.json({ ok: false, error: "Las contraseñas no coinciden." }, 400);
+    }
+
+    const res = await resetPasswordWithToken(token, password);
+    if (!res.ok) return c.json({ ok: false, error: res.error }, 400);
+
+    // Inicia sesión directamente con la cuenta recuperada.
+    const player = (
+      await db
+        .select({ name: players.name, email: players.email, googleId: players.googleId })
+        .from(players)
+        .where(sql`lower(${players.email}) = ${res.email.toLowerCase()}`)
+        .limit(1)
+    )[0];
+    const sessionUser: ContextUser = {
+      name: player?.name ?? null,
+      email: res.email,
+      ...(player?.googleId ? { googleId: player.googleId } : {}),
+    };
+    const token2 = await signSessionJwt(sessionUser);
+    const ctx = getRequestContext();
+    if (ctx) ctx.setCookies.push(createSessionCookieHeader(token2, c.req.url));
+    return c.json({ ok: true, token: token2, user: sessionUser });
+  } catch (err) {
+    console.error("[POST /api/auth/reset-password] Error:", err);
+    return c.json({ ok: false, error: "No se pudo restablecer la contraseña." }, 500);
   }
 });
 
