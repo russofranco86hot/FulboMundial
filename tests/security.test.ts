@@ -151,6 +151,7 @@ test("RPC: sin sesión no se puede mover ni borrar jugadores de equipos (antes e
 
 test("RPC: superadmin y admin legacy exigen permisos; funciones inexistentes o heredadas se rechazan", async () => {
   assert.equal((await rpc("superadmin", "actionSuperAdminDeleteGroup", [])).status, 401);
+  assert.equal((await rpc("superadmin", "actionSuperAdminDeleteCredential", [{ __formData: [["playerId", "1"]] }])).status, 401);
   assert.equal((await rpc("admin", "deletePlayer", [])).status, 403);
   assert.equal((await rpc("app", "constructor", [])).status, 400);
   assert.equal((await rpc("app", "noExiste", [])).status, 400);

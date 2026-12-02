@@ -104,3 +104,13 @@ export async function actionSuperAdminDeleteGroup(formData: FormData) {
 
   redirect(`/superadmin?deleted=1&deletedName=${encodeURIComponent(deleted.name)}`);
 }
+
+// ─── Auditoría de contraseñas ───────────────────────────────────────────────
+export async function actionSuperAdminDeleteCredential(formData: FormData) {
+  await requireSuperAdmin();
+  const playerId = Number(formData.get("playerId"));
+  if (!Number.isInteger(playerId) || playerId <= 0) throw new Error("Jugador inválido.");
+  const { deletePlayerCredential } = await import("@/lib/security-audit");
+  await deletePlayerCredential(playerId);
+  revalidatePath("/superadmin");
+}

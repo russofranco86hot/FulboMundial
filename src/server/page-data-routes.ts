@@ -1,3 +1,4 @@
+import { loadCredentialAudit } from "@/lib/security-audit";
 import { loadPlayerCard, createCardCode } from "@/lib/player-card";
 import { loadBusinessMetrics } from "@/lib/business-metrics";
 import { Hono } from "hono";
@@ -207,15 +208,19 @@ pageDataApp.get("/perfil", async (c) => {
 pageDataApp.get("/superadmin", async (c) => {
   const allowed = await isSuperAdmin();
   if (!allowed) return c.json({ allowed: false });
-  const [data, business] = await Promise.all([
+  const [data, business, audit] = await Promise.all([
     getSuperAdminDashboardData(),
     // Si las métricas fallan, el panel sigue funcionando sin la sección de negocio.
     loadBusinessMetrics().catch((err) => {
       console.error("[superadmin] Error calculando métricas de negocio:", err);
       return null;
     }),
+    loadCredentialAudit().catch((err) => {
+      console.error("[superadmin] Error en auditoría de contraseñas:", err);
+      return null;
+    }),
   ]);
-  return c.json({ allowed: true, data, business });
+  return c.json({ allowed: true, data, business, audit });
 });
 
 pageDataApp.get("/partido/:id", async (c) => {
