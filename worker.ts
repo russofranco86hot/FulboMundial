@@ -137,6 +137,18 @@ app.get("/estadisticas", (c) => c.redirect("/grupos/futbol-miercoles/estadistica
 app.get("/historial", (c) => c.redirect("/grupos/futbol-miercoles/historial", 308));
 app.get("/historial/:id", (c) => c.redirect(`/grupos/futbol-miercoles/historial/${c.req.param("id")}`, 308));
 
+// Verificación de Google Search Console. NO BORRAR: Google la revisa periódicamente.
+// No va en public/ porque el manejo de HTML de Cloudflare redirige "/x.html" a "/x" (antes de
+// llegar al Worker) y Google no acepta redirecciones para este archivo.
+const SITE_VERIFICATION_FILES: Record<string, string> = {
+  "/google5c97d2952d91c877.html": "google-site-verification: google5c97d2952d91c877.html",
+};
+for (const [path, body] of Object.entries(SITE_VERIFICATION_FILES)) {
+  app.get(path, (c) =>
+    c.body(body, 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300" })
+  );
+}
+
 // Assets estáticos + reescritura de shells para rutas dinámicas
 app.all("*", async (c) => {
   const assets = c.env?.ASSETS;

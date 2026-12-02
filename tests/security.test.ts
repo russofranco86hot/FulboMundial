@@ -262,3 +262,14 @@ test("reset: token inválido o contraseñas distintas se rechazan", async () => 
   assert.equal(mismatch.status, 400);
   assert.match(mismatch.body.error || "", /no coinciden/);
 });
+
+// ─── SEO ─────────────────────────────────────────────────────────────────────
+test("Search Console: el archivo de verificación de Google responde 200 sin redirección", async () => {
+  const res = await worker.fetch(
+    new Request("http://localhost/google5c97d2952d91c877.html"),
+    {},
+    { waitUntil() {} }
+  );
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "google-site-verification: google5c97d2952d91c877.html");
+});

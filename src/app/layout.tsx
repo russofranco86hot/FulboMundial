@@ -17,6 +17,8 @@ export const metadata: Metadata = {
   description:
     "Organizá tus partidos de fútbol con amigos: lista con prioridad, equipos parejos, resultados, estadísticas y votaciones.",
   applicationName: "FulboMundial",
+  // Google Search Console (también está el archivo public/google5c97d2952d91c877.html: no borrar).
+  verification: { google: "opR5tS1JGU7IPNWKZU8jNMkUY69c9iRFclaEWMHHg_E" },
   openGraph: {
     type: "website",
     locale: "es_AR",
