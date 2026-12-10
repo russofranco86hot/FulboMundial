@@ -153,6 +153,8 @@ export function AIChronicleCard({
 
   const changeSpeed = (v: number) => {
     setSpeed(v);
+    setAudioReady(false);
+    if (relatoCacheRef.current) prepareInBackground(currentScript(), v);
     try {
       window.localStorage.setItem("fm_relato_speed", String(v));
     } catch {}
@@ -181,37 +183,83 @@ export function AIChronicleCard({
     return mono;
   };
 
-  /** Genera el MP3 (a la velocidad elegida) y lo comparte como audio: WhatsApp lo recibe como audio. */
+  // MP3 listo para compartir. El celular solo deja abrir "Compartir" justo después del toque:
+  // si antes hay que pedir el audio y codificarlo (segundos), lo rechaza (NotAllowedError).
+  // Por eso se prepara en segundo plano y el toque comparte un archivo que ya existe.
+  const preparedRef = useRef<{ key: string; file: File } | null>(null);
+  const [audioReady, setAudioReady] = useState(false);
+
+  const fileNameFor = () =>
+    `relato-${(inputData.groupName || "partido")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")}.mp3`;
+
+  const prepareMp3 = async (script: string, rate: number): Promise<File> => {
+    const key = `${style}::${rate}::${script}`;
+    if (preparedRef.current?.key === key) return preparedRef.current.file;
+    const relato = await loadRelato(script);
+    const stretched = timeStretch(relato.samples, relato.sampleRate, rate);
+    const mp3 = await encodeMp3(stretched, relato.sampleRate);
+    const file = new File([mp3 as BlobPart], fileNameFor(), { type: "audio/mpeg" });
+    preparedRef.current = { key, file };
+    return file;
+  };
+
+  const currentScript = () => (result ? result.audioScript || result.chronicle : "");
+
+  /** Prepara el MP3 sin bloquear (después de escuchar o al cambiar la velocidad). */
+  const prepareInBackground = (script: string, rate: number) => {
+    if (!script) return;
+    prepareMp3(script, rate)
+      .then(() => setAudioReady(true))
+      .catch((err) => console.warn("No se pudo preparar el MP3 en segundo plano:", err));
+  };
+
+  const shareFile = async (file: File) => {
+    const canShareFiles = typeof navigator !== "undefined" && navigator.canShare?.({ files: [file] });
+    if (canShareFiles) {
+      await navigator.share({ files: [file], title: result?.title || "Relato del partido" });
+      return;
+    }
+    // PC o navegador sin compartir archivos: se descarga.
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+
+  /** Comparte el relato como audio (MP3, a la velocidad elegida): WhatsApp lo recibe como audio. */
   const handleShareAudio = async () => {
     if (!result) return;
-    setSharingAudio(true);
     setAudioError(null);
+    const script = currentScript();
+    const key = `${style}::${speed}::${script}`;
+
+    // Camino rápido: el archivo ya está listo → se comparte dentro del mismo toque.
+    if (preparedRef.current?.key === key) {
+      try {
+        await shareFile(preparedRef.current.file);
+      } catch (err) {
+        const name = (err as Error)?.name;
+        if (name === "NotAllowedError") setAudioError("El celular no dejó compartir. Tocá de nuevo el botón.");
+        else if (name !== "AbortError") setAudioError("No se pudo abrir el menú para compartir. Probá de nuevo.");
+      }
+      return;
+    }
+
+    // Todavía no estaba: se prepara y queda listo para un segundo toque.
+    setSharingAudio(true);
     try {
-      let activeResult = result;
-      if (activeResult.title === "Crónica Oficial del Partido") {
-        const generated = await handleGenerate(style);
-        if (generated) activeResult = generated;
-      }
-      const relato = await loadRelato(activeResult.audioScript || activeResult.chronicle);
-      const stretched = timeStretch(relato.samples, relato.sampleRate, speed);
-      const mp3 = await encodeMp3(stretched, relato.sampleRate);
-      const fileName = `relato-${(inputData.groupName || "partido").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.mp3`;
-      const file = new File([mp3 as BlobPart], fileName, { type: "audio/mpeg" });
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: activeResult.title });
-      } else {
-        const url = URL.createObjectURL(file);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      }
+      await prepareMp3(script, speed);
+      setAudioReady(true);
     } catch (err) {
-      if ((err as Error)?.name !== "AbortError") {
-        console.error("No se pudo generar el audio:", err);
-        setAudioError("No se pudo generar el audio. Probá de nuevo en un rato.");
-      }
+      console.error("No se pudo generar el audio:", err);
+      setAudioError("No se pudo generar el audio. Probá de nuevo en un rato.");
     } finally {
       setSharingAudio(false);
     }
@@ -292,6 +340,7 @@ export function AIChronicleCard({
 
     try {
       const relato = await loadRelato(script);
+      prepareInBackground(script, speed);
       if (abortPlayRef.current) return;
 
       const AudioCtx =
@@ -610,7 +659,11 @@ export function AIChronicleCard({
               className="flex-1 min-w-[160px] rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-60"
             >
               {sharingAudio ? <Loader2 size={15} className="animate-spin" /> : <Mic size={15} />}
-              {sharingAudio ? "Preparando audio…" : "Enviar audio por WhatsApp"}
+              {sharingAudio
+                ? "Preparando audio…"
+                : audioReady && preparedRef.current?.key === `${style}::${speed}::${currentScript()}`
+                ? "Audio listo: tocá para enviar"
+                : "Enviar audio por WhatsApp"}
             </button>
           </div>
           {audioError && <p className="text-xs font-semibold text-amber-300">{audioError}</p>}
