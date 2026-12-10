@@ -270,6 +270,19 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
       return c.json({ error: "Texto vacío" }, 400);
     }
 
+    // 1) Gemini TTS: una sola pista con entonación de relator (WAV).
+    const style = ["relator", "picante", "periodista"].includes(String(body.style))
+      ? (body.style as "relator" | "picante" | "periodista")
+      : "relator";
+    try {
+      const { generateRelatorAudio } = await import("@/lib/relator-tts");
+      const wav = await generateRelatorAudio(rawText, style);
+      if (wav) return c.json({ ok: true, format: "wav", audio: wav });
+    } catch (err) {
+      console.warn("[api/chronicle/tts] Gemini TTS falló, uso el respaldo:", err);
+    }
+
+    // 2) Respaldo: TTS por fragmentos (MP3).
     const chunks = splitIntoChunks(rawText, 190);
     if (chunks.length === 0) {
       return c.json({ error: "Sin contenido" }, 400);
@@ -294,7 +307,7 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
       })
     );
 
-    return c.json({ ok: true, chunks: audioBase64List });
+    return c.json({ ok: true, format: "mp3-chunks", chunks: audioBase64List });
   } catch (err) {
     console.warn("[api/chronicle/tts] Fallback required:", err);
     return c.json({ ok: false, error: "Fallback to local male voice" }, 502);

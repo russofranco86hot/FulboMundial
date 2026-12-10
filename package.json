@@ -22,6 +22,7 @@
     "cf:preview": "next build && wrangler dev"
   },
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "@neondatabase/serverless": "^0.10.4",
     "@types/pg": "^8.20.4",
     "date-fns": "^3.6.0",

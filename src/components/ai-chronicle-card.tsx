@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { apiFetch } from "@/lib/client-api";
+import { timeStretch, encodeMp3, mixdownMono } from "@/lib/audio-tools";
 import {
   Sparkles,
   VolumeX,
@@ -13,6 +14,7 @@ import {
   FileText,
   MessageCircle,
   Loader2,
+  Mic,
 } from "lucide-react";
 import type { ChronicleInput, ChronicleResult, ChronicleStyle } from "@/lib/ai-chronicle";
 
@@ -132,6 +134,82 @@ export function AIChronicleCard({
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const stopAmbienceRef = useRef<(() => void) | null>(null);
   const abortPlayRef = useRef(false);
+  const relatoCacheRef = useRef<{ key: string; samples: Float32Array; sampleRate: number } | null>(null);
+  const [speed, setSpeed] = useState<number>(1.25);
+  useEffect(() => {
+    try {
+      const v = Number(window.localStorage.getItem("fm_relato_speed"));
+      if ([1, 1.25, 1.5].includes(v)) setSpeed(v);
+    } catch {}
+  }, []);
+  const [sharingAudio, setSharingAudio] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+
+  const changeSpeed = (v: number) => {
+    setSpeed(v);
+    try {
+      window.localStorage.setItem("fm_relato_speed", String(v));
+    } catch {}
+  };
+
+  /** Pide el audio al servidor (una vez por texto y estilo) y lo deja como una pista mono. */
+  const loadRelato = async (script: string): Promise<{ samples: Float32Array; sampleRate: number }> => {
+    const key = `${style}::${script}`;
+    if (relatoCacheRef.current?.key === key) return relatoCacheRef.current;
+
+    const res = await apiFetch("/api/chronicle/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: script, style }),
+    });
+    if (!res.ok) throw new Error("TTS API fallback");
+    const data = (await res.json()) as { ok?: boolean; format?: string; audio?: string; chunks?: string[] };
+    const parts = data.audio ? [data.audio] : data.chunks ?? [];
+    if (!data.ok || parts.length === 0) throw new Error("Sin audio");
+
+    // decodeAudioData necesita un AudioContext; uno offline alcanza y no suena.
+    const decoder = new OfflineAudioContext(1, 1, 24000);
+    const buffers = await Promise.all(parts.map((b64) => decoder.decodeAudioData(base64ToArrayBuffer(b64))));
+    const mono = mixdownMono(buffers);
+    relatoCacheRef.current = { key, ...mono };
+    return mono;
+  };
+
+  /** Genera el MP3 (a la velocidad elegida) y lo comparte como audio: WhatsApp lo recibe como audio. */
+  const handleShareAudio = async () => {
+    if (!result) return;
+    setSharingAudio(true);
+    setAudioError(null);
+    try {
+      let activeResult = result;
+      if (activeResult.title === "Crónica Oficial del Partido") {
+        const generated = await handleGenerate(style);
+        if (generated) activeResult = generated;
+      }
+      const relato = await loadRelato(activeResult.audioScript || activeResult.chronicle);
+      const stretched = timeStretch(relato.samples, relato.sampleRate, speed);
+      const mp3 = await encodeMp3(stretched, relato.sampleRate);
+      const fileName = `relato-${(inputData.groupName || "partido").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.mp3`;
+      const file = new File([mp3 as BlobPart], fileName, { type: "audio/mpeg" });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: activeResult.title });
+      } else {
+        const url = URL.createObjectURL(file);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        console.error("No se pudo generar el audio:", err);
+        setAudioError("No se pudo generar el audio. Probá de nuevo en un rato.");
+      }
+    } finally {
+      setSharingAudio(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -206,18 +284,7 @@ export function AIChronicleCard({
     setLoadingAudio(true);
 
     try {
-      const res = await apiFetch("/api/chronicle/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: script, style }),
-      });
-
-      if (!res.ok) throw new Error("TTS API fallback");
-      const data = (await res.json()) as { ok?: boolean; chunks?: string[] };
-      if (!data.ok || !data.chunks || data.chunks.length === 0) {
-        throw new Error("Empty TTS chunks");
-      }
-
+      const relato = await loadRelato(script);
       if (abortPlayRef.current) return;
 
       const AudioCtx =
@@ -231,11 +298,10 @@ export function AIChronicleCard({
         await ctx.resume();
       }
 
-      // Decodificar todos los fragmentos MP3 en paralelo
-      const decodedBuffers = await Promise.all(
-        data.chunks.map((b64) => ctx.decodeAudioData(base64ToArrayBuffer(b64)))
-      );
-
+      // Velocidad elegida sin cambiar el tono (time-stretch), igual que el audio que se comparte.
+      const stretched = timeStretch(relato.samples, relato.sampleRate, speed);
+      const buffer = ctx.createBuffer(1, stretched.length, relato.sampleRate);
+      buffer.getChannelData(0).set(stretched);
       if (abortPlayRef.current) return;
 
       setLoadingAudio(false);
@@ -244,32 +310,23 @@ export function AIChronicleCard({
       // Iniciar sonido ambiente de estadio según el modo elegido
       stopAmbienceRef.current = startStadiumAmbience(ctx, style);
 
-      // Configurar velocidad según el estilo seleccionado
-      const playbackRate =
-        style === "relator" ? 1.13 : style === "picante" ? 1.07 : 0.99;
+      await new Promise<void>((resolve) => {
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
 
-      // Reproducir cada oración encadenada con fluidez
-      for (const buffer of decodedBuffers) {
-        if (abortPlayRef.current) break;
-        await new Promise<void>((resolve) => {
-          const source = ctx.createBufferSource();
-          source.buffer = buffer;
-          source.playbackRate.value = playbackRate;
+        // Filtro sutil de cabina de transmisión radial
+        const eq = ctx.createBiquadFilter();
+        eq.type = "peaking";
+        eq.frequency.value = 1800;
+        eq.gain.value = style === "relator" ? 3.5 : 1.5;
 
-          // Filtro sutil de cabina de transmisión radial
-          const eq = ctx.createBiquadFilter();
-          eq.type = "peaking";
-          eq.frequency.value = 1800;
-          eq.gain.value = style === "relator" ? 3.5 : 1.5;
+        source.connect(eq);
+        eq.connect(ctx.destination);
+        currentSourceRef.current = source;
 
-          source.connect(eq);
-          eq.connect(ctx.destination);
-          currentSourceRef.current = source;
-
-          source.onended = () => resolve();
-          source.start();
-        });
-      }
+        source.onended = () => resolve();
+        source.start();
+      });
 
       stopAudio();
     } catch (err) {
@@ -522,6 +579,34 @@ export function AIChronicleCard({
               </div>
             )}
           </div>
+
+          {/* Velocidad + enviar el relato como audio */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="radiogroup" aria-label="Velocidad del relato" className="flex rounded-xl bg-white/10 p-0.5 text-[11px] font-bold">
+              {[1, 1.25, 1.5].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={speed === v}
+                  onClick={() => changeSpeed(v)}
+                  className={`rounded-lg px-2.5 py-1 ${speed === v ? "bg-emerald-400 text-black" : "text-zinc-300 hover:text-white"}`}
+                >
+                  {v}x
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleShareAudio}
+              disabled={sharingAudio}
+              className="flex-1 min-w-[160px] rounded-xl bg-[#25D366] px-3 py-2 text-xs font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              {sharingAudio ? <Loader2 size={15} className="animate-spin" /> : <Mic size={15} />}
+              {sharingAudio ? "Preparando audio…" : "Enviar audio por WhatsApp"}
+            </button>
+          </div>
+          {audioError && <p className="text-xs font-semibold text-amber-300">{audioError}</p>}
 
           {/* Botones de acción: WhatsApp, Copiar, y Aplicar a Notas */}
           <div className="flex items-center gap-2 pt-1 flex-wrap">
