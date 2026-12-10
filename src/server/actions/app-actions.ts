@@ -321,3 +321,16 @@ export async function voteMatchAwardAction(
   revalidateVotePath();
   return { ok: true, removed: false };
 }
+
+/** Voto del jugador en la encuesta de alternativas de equipos del partido vigente. */
+export async function voteTeamPollAction(groupId: number, optionIndex: number): Promise<ActionResult> {
+  const player = await getCurrentPlayer();
+  if (!player) return { ok: false, error: "Iniciá sesión primero." };
+  if (!(await isGroupMember(groupId))) return { ok: false, error: "No sos parte de este grupo." };
+  const match = await getCurrentMatch(groupId);
+  if (!match) return { ok: false, error: "No hay partido activo." };
+  const { voteTeamPoll } = await import("@/lib/team-polls");
+  const ok = await voteTeamPoll(match.id, player.id, Math.floor(Number(optionIndex)));
+  if (!ok) return { ok: false, error: "La votación ya cerró o esa opción no existe." };
+  return { ok: true };
+}

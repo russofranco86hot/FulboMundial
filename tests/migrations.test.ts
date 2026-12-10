@@ -37,7 +37,7 @@ test("migraciones: la base completa es SQL válido y crea todo el esquema en una
   const pg = new PGlite();
   const db = executor(pg);
   const r = await runMigrations(db, REAL);
-  assert.deepEqual(r.applied, ["0000_baseline"]);
+  assert.deepEqual(r.applied, REAL.map((m) => m.tag));
   assert.equal(r.baselined, null);
   assert.deepEqual(await findSchemaDrift(db), []);
   // Idempotente: correrla de nuevo no hace nada.
@@ -53,7 +53,8 @@ test("migraciones: base existente sin historial (producción) se verifica y se m
   await pg.query(`INSERT INTO players (name) VALUES ('Fran')`);
   const r = await runMigrations(db, REAL);
   assert.equal(r.baselined, "0000_baseline");
-  assert.deepEqual(r.applied, []);
+  assert.deepEqual(r.applied, REAL.slice(1).map((m) => m.tag), "aplica las posteriores a la base");
+  assert.deepEqual(await findSchemaDrift(db), [], "queda igual al esquema actual");
   const players = await pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM players`);
   assert.equal(players.rows[0].n, 1, "no toca los datos");
 });
@@ -92,5 +93,5 @@ test("migraciones: una migración que falla se revierte entera y no queda regist
   );
   assert.equal(cols.rows.length, 0, "la primera sentencia también se revirtió");
   const n = await pg.query<{ n: number }>(`SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations`);
-  assert.equal(n.rows[0].n, 1, "solo la base registrada");
+  assert.equal(n.rows[0].n, REAL.length, "solo las migraciones reales registradas");
 });

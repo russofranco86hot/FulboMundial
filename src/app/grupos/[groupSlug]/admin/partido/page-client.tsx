@@ -41,10 +41,13 @@ import {
   adminGroupResetSignupsOrder,
 } from "../actions";
 import { TeamEditor, type TeamRow } from "@/components/team-editor";
+import { TeamPollAdmin } from "@/components/team-poll";
+import type { TeamPollView } from "@/lib/team-polls";
 import { WhatsAppShare } from "@/components/whatsapp-share";
 import { useApiData, useRouteParams } from "@/lib/client-api";
 
 type AdminPartidoData = {
+  teamPoll?: TeamPollView | null;
   allowed: boolean;
   group?: {
     id: number;
@@ -690,6 +693,16 @@ function GroupAdminPartidoContent() {
         </div>
 
         <TeamEditor key={teamsSig} rows={editorRows} groupSlug={group.slug} titleA={teamAName} titleB={teamBName} />
+
+        <TeamPollAdmin
+          poll={data.teamPoll ?? null}
+          groupId={group.id}
+          groupSlug={group.slug}
+          matchDate={match.matchDate}
+          appUrl={appUrl || "https://fulbomundial.com.ar"}
+          teamAName={teamAName}
+          teamBName={teamBName}
+        />
 
         <details className="rounded-2xl bg-zinc-50 dark:bg-zinc-800/30 border border-zinc-200 dark:border-zinc-700 p-4">
           <summary className="cursor-pointer text-sm font-bold text-zinc-700 dark:text-zinc-300">

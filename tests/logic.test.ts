@@ -129,3 +129,35 @@ test("cron: solo abre si no hay partido activo, jugó hace poco y no terminó el
   assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: false, lastMatchDate: new Date("2026-10-01T00:00:00Z"), lastWasFinalChampionshipMatch: false, now }), false, "grupo abandonado");
   assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: false, lastMatchDate: null, lastWasFinalChampionshipMatch: false, now }), false, "grupo sin partidos");
 });
+
+// ─── Alternativas de equipos ────────────────────────────────────────────────
+import { buildTeamAlternatives, changedPlayers } from "../src/lib/teams";
+
+test("alternativas: 4 distribuciones parejas, distintas entre sí y completas", () => {
+  const stars = [5, 4.5, 4, 4, 3.5, 3, 3, 2.5, 2, 2];
+  const players: TeamPlayer[] = stars.map((s, i) => ({
+    playerId: i + 1, name: `P${i}`, stars: s, isGoalkeeper: i === 8 || i === 9, isGuest: false,
+  }));
+  const alts = buildTeamAlternatives(players, 7);
+  assert.equal(alts.length, 4);
+  for (const a of alts) {
+    assert.equal(a.teamA.length, 5);
+    assert.equal(a.teamB.length, 5);
+    assert.equal(a.teamA.filter((p) => p.isGoalkeeper).length, 1, "un arquero por lado");
+    assert.ok(a.diff <= 0.5, `pareja (Δ=${a.diff})`);
+    const ids = [...a.teamA, ...a.teamB].map((p) => Number(p.playerId)).sort((x, y) => x - y);
+    assert.deepEqual(ids, players.map((p) => Number(p.playerId)));
+  }
+  for (let i = 0; i < alts.length; i++)
+    for (let j = i + 1; j < alts.length; j++)
+      assert.ok(changedPlayers(alts[i], alts[j]) >= 2, `opción ${i + 1} vs ${j + 1} cambian jugadores`);
+  // ordenadas de más a menos pareja
+  for (let i = 1; i < alts.length; i++) assert.ok(alts[i].score >= alts[i - 1].score);
+});
+
+test("alternativas: con pocos jugadores devuelve las que existan sin romperse", () => {
+  const players: TeamPlayer[] = [1, 2, 3].map((i) => ({ playerId: i, name: `P${i}`, stars: 3, isGoalkeeper: false, isGuest: false }));
+  const alts = buildTeamAlternatives(players, 1);
+  assert.ok(alts.length >= 1 && alts.length <= 4);
+  assert.deepEqual(buildTeamAlternatives([], 1), []);
+});

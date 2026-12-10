@@ -496,3 +496,19 @@ export const passwordResetTokens = pgTable(
     byPlayer: index("password_reset_player_idx").on(t.playerId),
   })
 );
+
+// ─── team_polls (encuesta de alternativas de equipos) ─────────────────────
+// options: [{ teamA: [{playerId, isGuest, name}], teamB: [...], diff }]
+// votes:   { "<playerId>": <índice de opción> }
+export const teamPolls = pgTable("team_polls", {
+  id: serial("id").primaryKey(),
+  matchId: integer("match_id")
+    .notNull()
+    .unique("team_polls_match_uniq")
+    .references(() => matches.id, { onDelete: "cascade" }),
+  options: jsonb("options").notNull(),
+  votes: jsonb("votes").notNull().default({}),
+  status: text("status").notNull().default("open"), // 'open' | 'chosen'
+  chosenIndex: integer("chosen_index"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

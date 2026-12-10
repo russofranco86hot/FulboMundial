@@ -26,6 +26,8 @@ export interface MigrationFile {
   when: number;
   hash: string;
   statements: string[];
+  /** Tablas/columnas que existen después de aplicar esta migración (de su snapshot de drizzle-kit). */
+  schemaAfter?: Map<string, string[]>;
 }
 
 export interface MigrateResult {
@@ -38,11 +40,12 @@ export function readMigrations(folder: string): MigrationFile[] {
   const journal = JSON.parse(readFileSync(join(folder, "meta", "_journal.json"), "utf8")) as {
     entries: { tag: string; when: number }[];
   };
-  return journal.entries.map((e) => {
+  return journal.entries.map((e, idx) => {
     const content = readFileSync(join(folder, `${e.tag}.sql`), "utf8");
     return {
       tag: e.tag,
       when: e.when,
+      schemaAfter: readSnapshotSchema(folder, idx),
       hash: createHash("sha256").update(content).digest("hex"),
       statements: content
         .split("--> statement-breakpoint")
@@ -50,6 +53,21 @@ export function readMigrations(folder: string): MigrationFile[] {
         .filter(Boolean),
     };
   });
+}
+
+function readSnapshotSchema(folder: string, idx: number): Map<string, string[]> | undefined {
+  try {
+    const snap = JSON.parse(
+      readFileSync(join(folder, "meta", `${String(idx).padStart(4, "0")}_snapshot.json`), "utf8")
+    ) as { tables: Record<string, { name: string; schema?: string; columns: Record<string, unknown> }> };
+    const out = new Map<string, string[]>();
+    for (const t of Object.values(snap.tables)) {
+      if ((t.schema || "public") === "public") out.set(t.name, Object.keys(t.columns));
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Tablas y columnas que el código espera, sacadas de src/db/schema.ts. */
@@ -65,7 +83,10 @@ export function expectedSchema(): Map<string, string[]> {
 }
 
 /** Devuelve lo que falta en la base respecto del esquema (vacío = coincide). */
-export async function findSchemaDrift(db: SqlExecutor): Promise<string[]> {
+export async function findSchemaDrift(
+  db: SqlExecutor,
+  expected: Map<string, string[]> = expectedSchema()
+): Promise<string[]> {
   const rows = await db.query(
     `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`
   );
@@ -76,7 +97,7 @@ export async function findSchemaDrift(db: SqlExecutor): Promise<string[]> {
     actual.get(t)!.add(String(r.column_name));
   }
   const missing: string[] = [];
-  for (const [table, columns] of expectedSchema()) {
+  for (const [table, columns] of expected) {
     const have = actual.get(table);
     if (!have) {
       missing.push(`falta la tabla "${table}"`);
@@ -113,8 +134,9 @@ export async function runMigrations(
       `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'players'`
     );
     if (existing.length > 0) {
-      // Base existente sin historial: verificar y marcar la migración base como aplicada.
-      const drift = await findSchemaDrift(db);
+      // Base existente sin historial: verificar contra el esquema DE LA MIGRACIÓN BASE (no el
+      // actual, que puede tener tablas de migraciones posteriores) y marcarla como aplicada.
+      const drift = await findSchemaDrift(db, migrations[0].schemaAfter ?? expectedSchema());
       if (drift.length > 0) {
         throw new Error(
           `La base existente no coincide con el esquema; no se marca la migración base.\n- ${drift.join("\n- ")}\n` +

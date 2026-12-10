@@ -6,7 +6,7 @@ import { db, players, matches, signups, teams, results, attendanceLog } from "@/
 import { requireGroupAdmin, requireTeamRowAdmin } from "@/lib/session";
 import { getCurrentMatch, getStandings, getSelection } from "@/lib/queries";
 import { openNextMatch, closeSignups, recomputeFinalStatuses } from "@/lib/match-actions";
-import { buildBalancedTeams, type TeamPlayer } from "@/lib/teams";
+import { buildBalancedTeams, buildTeamAlternatives, type TeamPlayer } from "@/lib/teams";
 import { pushToAll, pushToGroupMembers } from "@/lib/push";
 import { parseSignupPriorityOrder } from "@/lib/selection";
 import { getAdvancedStats } from "@/lib/stats";
@@ -23,6 +23,44 @@ import {
   generateChampionshipSummary,
   isLastChampionshipMatch,
 } from "@/lib/championship";
+
+/** Jugadores que entran al sorteo: titulares de la lista + invitados que sumó el admin. */
+async function loadTeamPool(match: Awaited<ReturnType<typeof getCurrentMatch>> & object): Promise<TeamPlayer[]> {
+  const selection = (await getSelection(match)).filter((s) => s.status === "playing");
+  const guestRows = await db
+    .select({
+      playerId: teams.playerId,
+      name: players.name,
+      stars: players.stars,
+      isGoalkeeper: players.isGoalkeeper,
+      preferredPosition: players.preferredPosition,
+      preferredFoot: players.preferredFoot,
+    })
+    .from(teams)
+    .innerJoin(players, eq(players.id, teams.playerId))
+    .where(and(eq(teams.matchId, match.id), eq(teams.isGuest, true)));
+
+  return [
+    ...selection.map((s) => ({
+      playerId: s.playerId,
+      name: s.name,
+      stars: Number(s.stars) || 0,
+      isGoalkeeper: s.isGoalkeeper,
+      isGuest: false,
+      preferredPosition: s.preferredPosition,
+      preferredFoot: s.preferredFoot,
+    })),
+    ...guestRows.map((g) => ({
+      playerId: g.playerId,
+      name: g.name,
+      stars: Number(g.stars) || 0,
+      isGoalkeeper: g.isGoalkeeper,
+      isGuest: true,
+      preferredPosition: g.preferredPosition,
+      preferredFoot: g.preferredFoot,
+    })),
+  ];
+}
 
 function refreshGroup(groupSlug: string) {
   revalidatePath(`/grupos/${groupSlug}`);
@@ -390,41 +428,7 @@ export async function adminGroupGenerateTeams(formData: FormData) {
   if (!match) return;
   const seed = Number(formData.get("seed")) || Math.floor((Date.now() % 100000) + 1);
 
-  const selection = (await getSelection(match)).filter((s) => s.status === "playing");
-
-  const guestRows = await db
-    .select({
-      playerId: teams.playerId,
-      name: players.name,
-      stars: players.stars,
-      isGoalkeeper: players.isGoalkeeper,
-      preferredPosition: players.preferredPosition,
-      preferredFoot: players.preferredFoot,
-    })
-    .from(teams)
-    .innerJoin(players, eq(players.id, teams.playerId))
-    .where(and(eq(teams.matchId, match.id), eq(teams.isGuest, true)));
-
-  const pool: TeamPlayer[] = [
-    ...selection.map((s) => ({
-      playerId: s.playerId,
-      name: s.name,
-      stars: Number(s.stars) || 0,
-      isGoalkeeper: s.isGoalkeeper,
-      isGuest: false,
-      preferredPosition: s.preferredPosition,
-      preferredFoot: s.preferredFoot,
-    })),
-    ...guestRows.map((g) => ({
-      playerId: g.playerId,
-      name: g.name,
-      stars: Number(g.stars) || 0,
-      isGoalkeeper: g.isGoalkeeper,
-      isGuest: true,
-      preferredPosition: g.preferredPosition,
-      preferredFoot: g.preferredFoot,
-    })),
-  ];
+  const pool = await loadTeamPool(match);
 
   const split = buildBalancedTeams(pool, seed);
 
@@ -1125,4 +1129,72 @@ export async function adminGroupCancelAutoRenew(formData: FormData) {
   const res = await cancelMercadoPagoSubscription(groupId);
   refreshGroup(groupSlug);
   return res;
+}
+
+// ─── Alternativas de equipos (encuesta) ───────────────────────────────────
+export async function adminGroupCreateTeamPoll(formData: FormData) {
+  const groupId = Number(formData.get("groupId"));
+  const groupSlug = String(formData.get("groupSlug"));
+  await requireGroupAdmin(groupId);
+  const match = await getCurrentMatch(groupId);
+  if (!match) throw new Error("No hay partido activo.");
+
+  const pool = await loadTeamPool(match);
+  if (pool.length < 4) throw new Error("Hacen falta al menos 4 jugadores para armar alternativas.");
+  const seed = Math.floor((Date.now() % 1_000_000) + 1);
+  const { toPollOptions, saveTeamPoll } = await import("@/lib/team-polls");
+  const options = toPollOptions(buildTeamAlternatives(pool, seed, 4));
+  await saveTeamPoll(match.id, options);
+
+  if (String(formData.get("notify") || "") === "1") {
+    await pushToGroupMembers(groupId, {
+      title: "🗳️ ¿Qué equipos te gustan más?",
+      body: `Hay ${options.length} opciones para el partido. Votá la tuya en la app.`,
+      url: `/grupos/${groupSlug}/equipos`,
+      tag: `team-poll-${match.id}`,
+    }).catch((err) => console.warn("[team-poll] push:", err));
+  }
+  refreshGroup(groupSlug);
+  return { count: options.length };
+}
+
+export async function adminGroupApplyTeamOption(formData: FormData) {
+  const groupId = Number(formData.get("groupId"));
+  const groupSlug = String(formData.get("groupSlug"));
+  const optionIndex = Number(formData.get("optionIndex"));
+  await requireGroupAdmin(groupId);
+  const match = await getCurrentMatch(groupId);
+  if (!match) throw new Error("No hay partido activo.");
+
+  const { getTeamPoll, optionMatchesPool, markTeamPollChosen } = await import("@/lib/team-polls");
+  const poll = await getTeamPoll(match.id);
+  const option = poll?.options[optionIndex];
+  if (!poll || !option) throw new Error("Esa opción no existe.");
+
+  const pool = await loadTeamPool(match);
+  const poolKeys = new Set(pool.map((p) => (p.playerId != null ? `p${p.playerId}` : `g:${p.name}`)));
+  if (!optionMatchesPool(option, poolKeys)) {
+    throw new Error("La lista de titulares cambió desde que se armaron las opciones. Generá alternativas nuevas.");
+  }
+
+  await db.delete(teams).where(eq(teams.matchId, match.id));
+  const rows = [
+    ...option.teamA.map((p) => ({ matchId: match.id, team: "A" as const, playerId: p.playerId, isGuest: p.isGuest })),
+    ...option.teamB.map((p) => ({ matchId: match.id, team: "B" as const, playerId: p.playerId, isGuest: p.isGuest })),
+  ];
+  if (rows.length) await db.insert(teams).values(rows);
+  await markTeamPollChosen(match.id, optionIndex);
+  refreshGroup(groupSlug);
+  return { ok: true };
+}
+
+export async function adminGroupDeleteTeamPoll(formData: FormData) {
+  const groupId = Number(formData.get("groupId"));
+  const groupSlug = String(formData.get("groupSlug"));
+  await requireGroupAdmin(groupId);
+  const match = await getCurrentMatch(groupId);
+  if (!match) return;
+  const { deleteTeamPoll } = await import("@/lib/team-polls");
+  await deleteTeamPoll(match.id);
+  refreshGroup(groupSlug);
 }

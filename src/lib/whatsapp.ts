@@ -87,3 +87,23 @@ export function waReminderMessage(matchDate: Date | string): string {
     "¡No falten! 🙌",
   ].join("\n");
 }
+
+/** Mensaje para debatir las alternativas de equipos en el grupo de WhatsApp. */
+export function waTeamPollMessage(
+  matchDate: Date | string,
+  options: { teamA: string[]; teamB: string[] }[],
+  voteUrl: string,
+  teamAName = "Claro",
+  teamBName = "Oscuro"
+): string {
+  const nums = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"];
+  const lines = [`🗳️ *¿Qué equipos armamos? — ${formatArt(matchDate, "EEEE dd/MM")}*`, ""];
+  options.forEach((o, i) => {
+    lines.push(`${nums[i] ?? `${i + 1}.`} *Opción ${i + 1}*`);
+    lines.push(`⚪ ${teamAName}: ${o.teamA.join(", ")}`);
+    lines.push(`⚫ ${teamBName}: ${o.teamB.join(", ")}`);
+    lines.push("");
+  });
+  lines.push("Votá tu favorita acá 👇", voteUrl);
+  return lines.join("\n");
+}

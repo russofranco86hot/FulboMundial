@@ -201,3 +201,67 @@ export function buildBalancedTeams(
   }
   return best!;
 }
+
+// ─── Alternativas para votar ────────────────────────────────────────────────
+
+export type TeamAlternative = TeamSplit & {
+  /** Puntaje usado para ordenar (diferencia de promedio + desbalance de posiciones). */
+  score: number;
+};
+
+function playerKey(p: TeamPlayer): string {
+  return p.playerId != null ? `p${p.playerId}` : `g:${p.name}`;
+}
+
+/** Clave canónica de una partición (A/B intercambiados son la misma distribución). */
+function partitionKey(split: TeamSplit): string {
+  const a = split.teamA.map(playerKey).sort().join(",");
+  const b = split.teamB.map(playerKey).sort().join(",");
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** Cuántos jugadores cambian de equipo entre dos distribuciones (considerando A/B simétricos). */
+export function changedPlayers(x: TeamSplit, y: TeamSplit): number {
+  const ax = new Set(x.teamA.map(playerKey));
+  const ay = new Set(y.teamA.map(playerKey));
+  let same = 0;
+  for (const k of ax) if (ay.has(k)) same++;
+  const n = x.teamA.length + x.teamB.length;
+  // Jugadores de A(x) que no están en A(y) + los de A(y) que no están en A(x)
+  const direct = ax.size - same + (ay.size - same);
+  const crossed = n - direct; // comparando A(x) contra B(y)
+  return Math.min(direct, crossed);
+}
+
+/**
+ * Devuelve hasta `count` distribuciones parejas y distintas entre sí, para que el grupo vote.
+ * Prueba muchas candidatas, descarta duplicadas y elige las mejores exigiendo que cada una
+ * mueva al menos `minChanges` jugadores respecto de las ya elegidas (si no alcanza, relaja).
+ */
+export function buildTeamAlternatives(
+  players: TeamPlayer[],
+  seed = 1,
+  count = 4,
+  candidates = 600,
+  minChanges = 4
+): TeamAlternative[] {
+  if (players.length < 2) return [];
+  const unique = new Map<string, TeamAlternative>();
+  for (let i = 0; i < candidates; i++) {
+    const c = candidate(players, mulberry32(seed + i * 2654435761));
+    const key = partitionKey(c);
+    if (unique.has(key)) continue;
+    unique.set(key, { ...c, score: c.diff + positionalImbalance(c.teamA, c.teamB) });
+  }
+  const ordered = [...unique.values()].sort((a, b) => a.score - b.score);
+
+  for (let need = minChanges; need >= 1; need--) {
+    const picked: TeamAlternative[] = [];
+    for (const alt of ordered) {
+      if (picked.every((p) => changedPlayers(p, alt) >= need)) picked.push(alt);
+      if (picked.length === count) return picked;
+    }
+    if (need === 1) return picked;
+  }
+  return [];
+}

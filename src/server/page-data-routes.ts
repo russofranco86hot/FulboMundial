@@ -1,3 +1,4 @@
+import { getTeamPoll, buildPollView, poolKeysFrom } from "@/lib/team-polls";
 import { loadCredentialAudit } from "@/lib/security-audit";
 import { loadPlayerCard, createCardCode } from "@/lib/player-card";
 import { loadBusinessMetrics } from "@/lib/business-metrics";
@@ -464,11 +465,15 @@ pageDataApp.get("/group/:groupSlug/equipos", async (c) => {
   if ("authRequired" in acc || "notFound" in acc || acc.access !== "granted") {
     return c.json({ blocked: true });
   }
-  const { group } = acc;
+  const { group, player } = acc;
   const match = await getCurrentMatch(group.id);
   if (!match) return c.json({ group, match: null, allTeams: [] });
-  const allTeams = await getMatchTeams(match.id);
-  return c.json({ group, match, allTeams });
+  const [allTeams, poll] = await Promise.all([
+    getMatchTeams(match.id),
+    getTeamPoll(match.id).catch(() => null),
+  ]);
+  const teamPoll = poll ? buildPollView(poll, { viewerPlayerId: player?.id ?? null }) : null;
+  return c.json({ group, match, allTeams, teamPoll });
 });
 
 pageDataApp.get("/group/:groupSlug/estadisticas", async (c) => {
@@ -672,6 +677,14 @@ pageDataApp.get("/group/:groupSlug/admin/partido", async (c) => {
     players: playersRaw.filter((p) => !p.isGuest),
     paymentConfig,
     playerPaymentsList,
+    teamPoll: await getTeamPoll(match.id)
+      .then((poll) =>
+        poll ? buildPollView(poll, { isAdmin: true, poolKeys: poolKeysFrom(selection, teamRows) }) : null
+      )
+      .catch((err) => {
+        console.warn("[admin/partido] encuesta de equipos:", err);
+        return null;
+      }),
     appUrl: process.env.NEXTAUTH_URL || process.env.APP_URL || "https://fulbomundial.com.ar",
   });
 });

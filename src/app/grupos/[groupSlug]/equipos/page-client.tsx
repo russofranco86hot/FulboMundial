@@ -4,10 +4,13 @@ import { Users, CalendarX, Clock } from "lucide-react";
 import { formatArt } from "@/lib/time";
 import { EquiposClientView } from "./client-view";
 import { useApiData, useRouteParams } from "@/lib/client-api";
+import { TeamPollVote } from "@/components/team-poll";
+import type { TeamPollView } from "@/lib/team-polls";
 
 type EquiposData = {
   blocked?: boolean;
-  group: { name: string; teamAName: string | null; teamBName: string | null };
+  group: { id: number; name: string; teamAName: string | null; teamBName: string | null };
+  teamPoll?: TeamPollView | null;
   match: { matchDate: string | Date; teamAName?: string | null; teamBName?: string | null } | null;
   allTeams: {
     id: number;
@@ -45,7 +48,7 @@ export function GroupEquiposClient() {
   }
   if (!data || data.blocked || !data.group) return null;
 
-  const { group, match, allTeams } = data;
+  const { group, match, allTeams, teamPoll } = data;
 
   if (!match) {
     return (
@@ -62,12 +65,20 @@ export function GroupEquiposClient() {
   const teamA = allTeams.filter((t) => t.team === "A");
   const teamB = allTeams.filter((t) => t.team === "B");
 
+  const pollTeamA = match.teamAName || group.teamAName || "Claro";
+  const pollTeamB = match.teamBName || group.teamBName || "Oscuro";
+  const pollCard =
+    teamPoll && teamPoll.options.length > 0 ? (
+      <TeamPollVote poll={teamPoll} groupId={group.id} teamAName={pollTeamA} teamBName={pollTeamB} />
+    ) : null;
+
   if (allTeams.length === 0) {
     return (
       <Wrap groupName={group.name}>
         <p className="text-center text-sm capitalize text-pitch-900/60 dark:text-zinc-400">
           {formatArt(match.matchDate, "EEEE dd/MM")}
         </p>
+        {pollCard}
         <div className="card flex flex-col items-center justify-center p-8 gap-4 text-center text-pitch-900/60 dark:text-zinc-400">
           <Clock size={48} className="text-pitch-400 opacity-50" />
           <p className="text-lg font-medium">Los equipos todavía no están armados.</p>
@@ -89,6 +100,7 @@ export function GroupEquiposClient() {
         teamAName={teamAName}
         teamBName={teamBName}
       />
+      {teamPoll?.status === "open" && pollCard}
     </Wrap>
   );
 }
