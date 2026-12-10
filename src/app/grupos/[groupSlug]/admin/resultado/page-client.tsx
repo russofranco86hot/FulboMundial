@@ -423,6 +423,7 @@ function GroupAdminResultadoContent() {
       {existing && (
         <div className="card space-y-5 border-2 border-emerald-500/40">
           <MatchSharePoster
+            summary={existing?.notes ?? null}
             matchId={match.id}
             groupName={group.name}
             groupSlug={group.slug}

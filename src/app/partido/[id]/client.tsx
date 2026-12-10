@@ -105,6 +105,7 @@ export function PublicPartidoClient() {
 
       <div className="card">
         <MatchSharePoster
+            summary={match.notes ?? null}
           matchId={matchId}
           groupName={groupName}
           groupSlug={groupSlug}

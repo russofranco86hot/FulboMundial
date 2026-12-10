@@ -30,6 +30,8 @@ export interface MatchSharePosterProps {
   burroLeader?: MatchPosterVoteLeader | null;
   golLeader?: MatchPosterVoteLeader | null;
   showPublicLinkButton?: boolean;
+  /** Relato / descripción del partido: se puede incluir al exportar. */
+  summary?: string | null;
 }
 
 export function MatchSharePoster({
@@ -48,7 +50,12 @@ export function MatchSharePoster({
   burroLeader,
   golLeader,
   showPublicLinkButton = true,
+  summary,
 }: MatchSharePosterProps) {
+  const hasSummary = Boolean(summary && summary.trim());
+  const [withSummary, setWithSummary] = useState(false);
+  const includeSummary = hasSummary && withSummary;
+  const [textCopied, setTextCopied] = useState(false);
   const posterRef = useRef<HTMLDivElement>(null);
   const [exporting, setExporting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -81,6 +88,14 @@ export function MatchSharePoster({
       );
     }
     lines.push(``);
+    lines.push(`⚪ *${teamAName}:* ${playersA.join(", ") || "—"}`);
+    lines.push(`⚫ *${teamBName}:* ${playersB.join(", ") || "—"}`);
+    if (includeSummary) {
+      lines.push(``);
+      lines.push(`🎙️ *El relato:*`);
+      lines.push(summary!.trim());
+    }
+    lines.push(``);
     lines.push(
       `⭐ *MVP de la Fecha:* ${
         mvpLeader ? `${mvpLeader.name} (${mvpLeader.votes} votos)` : "Votación abierta"
@@ -111,7 +126,7 @@ export function MatchSharePoster({
         pixelRatio: 2.5,
       });
       const link = document.createElement("a");
-      link.download = `fulbomundial-partido-${matchId}.png`;
+      link.download = `fulbomundial-partido-${matchId}${includeSummary ? "-relato" : ""}.png`;
       link.href = dataUrl;
       link.click();
     } catch (err) {
@@ -184,6 +199,30 @@ export function MatchSharePoster({
           </Link>
         )}
       </div>
+
+      {hasSummary && (
+        <div role="radiogroup" aria-label="Qué exportar" className="grid grid-cols-2 gap-1 rounded-2xl bg-zinc-100 p-1 text-xs font-bold dark:bg-zinc-800">
+          {[
+            { v: false, label: "Resultado y equipos" },
+            { v: true, label: "Con resumen del partido" },
+          ].map((o) => (
+            <button
+              key={o.label}
+              type="button"
+              role="radio"
+              aria-checked={withSummary === o.v}
+              onClick={() => setWithSummary(o.v)}
+              className={`rounded-xl px-2 py-2 ${
+                withSummary === o.v
+                  ? "bg-white text-pitch-800 shadow-sm dark:bg-zinc-950 dark:text-pitch-300"
+                  : "text-zinc-500 dark:text-zinc-400"
+              }`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* PLACA ESTILIZADA EXPORTABLE — DISEÑO ADAPTABLE SIN RECORTES */}
       <div
@@ -385,6 +424,15 @@ export function MatchSharePoster({
           </div>
         </div>
 
+        {includeSummary && (
+          <div className="relative space-y-1.5 rounded-2xl border border-white/15 bg-white/5 p-3">
+            <div className="text-[10px] font-black uppercase tracking-widest text-amber-300">🎙️ El relato</div>
+            <p className="whitespace-pre-line text-[12px] leading-relaxed text-zinc-100">
+              {summary!.trim().length > 900 ? `${summary!.trim().slice(0, 900).trimEnd()}…` : summary!.trim()}
+            </p>
+          </div>
+        )}
+
         {/* WATERMARK INTERACTIVO */}
         <div className="relative pt-2.5 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -400,7 +448,7 @@ export function MatchSharePoster({
       </div>
 
       {/* BOTONES DE ACCIÓN PARA COMPARTIR EN WHATSAPP / DESCARGAR */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           type="button"
           onClick={handleShareWhatsApp}
@@ -419,6 +467,21 @@ export function MatchSharePoster({
         >
           <Download size={16} />
           <span>{exporting ? "Generando imagen..." : "Descargar Placa PNG"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(buildWhatsAppViralText());
+              setTextCopied(true);
+              setTimeout(() => setTextCopied(false), 2500);
+            } catch {}
+          }}
+          className="py-3 px-4 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 hover:border-pitch-400 transition-all"
+        >
+          {textCopied ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
+          <span>{textCopied ? "¡Texto copiado!" : includeSummary ? "Copiar texto con relato" : "Copiar texto con equipos"}</span>
         </button>
 
         <button

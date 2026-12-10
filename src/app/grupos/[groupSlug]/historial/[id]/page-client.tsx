@@ -172,6 +172,7 @@ export function GroupMatchDetailPageClient() {
 
       <div className="card">
         <MatchSharePoster
+            summary={match.notes ?? null}
           matchId={matchId}
           groupName={group.name}
           groupSlug={group.slug}
