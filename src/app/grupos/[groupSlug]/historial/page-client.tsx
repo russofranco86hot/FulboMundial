@@ -172,6 +172,28 @@ export function GroupHistorialClient() {
         </div>
       )}
 
+      {(championship || recentMatches.length > 0) && (
+        <Link
+          href={`/grupos/${group.slug}/torneo`}
+          className="card flex items-center justify-between gap-3 border-2 border-gold-400/70 bg-gradient-to-r from-gold-50 to-white p-4 hover:border-gold-500 dark:from-gold-500/10 dark:to-zinc-900"
+        >
+          <span className="flex items-center gap-3">
+            <span className="text-3xl" aria-hidden>
+              🏆
+            </span>
+            <span>
+              <span className="block text-sm font-extrabold text-zinc-900 dark:text-zinc-100">
+                Podio y estadísticas del torneo
+              </span>
+              <span className="block text-xs text-pitch-900/60 dark:text-zinc-400">
+                Campeón, 2º y 3º, destacados y fotos del grupo
+              </span>
+            </span>
+          </span>
+          <span className="text-sm font-bold text-gold-600 dark:text-gold-300">Ver →</span>
+        </Link>
+      )}
+
       {(championship || (isAdmin && recentMatches.length > 0)) && (
         <div className="space-y-2">
           <div className="rounded-xl border border-amber-300/60 dark:border-amber-800/50 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">

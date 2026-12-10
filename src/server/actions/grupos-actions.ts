@@ -669,3 +669,20 @@ export async function actionRemoveTeamRowInGroup(rowId: number, groupSlug?: stri
     revalidatePath("/equipos");
   }
 }
+
+// ─── Fotos del torneo ─────────────────────────────────────────────────────
+export async function actionDeleteChampionshipPhoto(formData: FormData) {
+  const player = await getCurrentPlayer();
+  if (!player) throw new Error("Tenés que iniciar sesión.");
+  const photoId = Number(formData.get("photoId"));
+  const groupSlug = String(formData.get("groupSlug") || "");
+  const { getPhoto, deletePhoto } = await import("@/lib/championship-photos");
+  const photo = await getPhoto(photoId);
+  if (!photo) return;
+  const role = await getPlayerGroupRole(photo.groupId);
+  if (photo.uploadedBy !== player.id && role !== "admin") {
+    throw new Error("Solo quien subió la foto o un admin puede borrarla.");
+  }
+  await deletePhoto(photoId);
+  if (groupSlug) revalidatePath(`/grupos/${groupSlug}/torneo`);
+}

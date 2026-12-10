@@ -523,3 +523,25 @@ export const matchLineupChanges = pgTable("match_lineup_changes", {
   dismissed: boolean("dismissed").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ─── championship_photos (fotos del torneo, visibles para el grupo) ───────
+// photo_key identifica el torneo (inicio del campeonato); data = imagen en base64 (comprimida en el
+// navegador, ≤ 600 KB). Sin almacenamiento de archivos externo.
+export const championshipPhotos = pgTable(
+  "championship_photos",
+  {
+    id: serial("id").primaryKey(),
+    groupId: integer("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    photoKey: text("photo_key").notNull(),
+    mime: text("mime").notNull(),
+    data: text("data").notNull(),
+    caption: text("caption"),
+    uploadedBy: integer("uploaded_by").references(() => players.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    byGroupKey: index("championship_photos_group_key_idx").on(t.groupId, t.photoKey),
+  })
+);

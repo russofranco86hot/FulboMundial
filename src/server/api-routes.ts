@@ -314,6 +314,51 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
   }
 });
 
+// ─── Fotos del torneo (solo miembros del grupo) ─────────────────────────────
+apiRoutesApp.post("/group/:groupSlug/torneo/fotos", async (c) => {
+  const player = await getCurrentPlayer();
+  if (!player) return c.json({ ok: false, error: "Tenés que iniciar sesión." }, 401);
+  const group = await getGroupBySlug(c.req.param("groupSlug"));
+  if (!group) return c.json({ ok: false, error: "Grupo no encontrado." }, 404);
+  const { getPlayerGroupRole } = await import("@/lib/session");
+  if (!(await getPlayerGroupRole(group.id))) return c.json({ ok: false, error: "No sos parte de este grupo." }, 403);
+  if (!(await checkRateLimit("auth", `photo-upload:${player.id}`))) {
+    return c.json({ ok: false, error: "Subiste muchas fotos seguidas. Esperá un minuto." }, 429);
+  }
+  const body = (await c.req.json().catch(() => ({}))) as { data?: string; caption?: string };
+  const { validatePhoto, addPhoto, tournamentPhotoKey } = await import("@/lib/championship-photos");
+  const v = validatePhoto(String(body.data || ""));
+  if (!v.ok) return c.json({ ok: false, error: v.error }, 400);
+  const caption = String(body.caption || "").trim().slice(0, 140) || null;
+  const res = await addPhoto({
+    groupId: group.id,
+    photoKey: tournamentPhotoKey(group.championshipStartedAt),
+    mime: v.mime,
+    base64: v.base64,
+    caption,
+    uploadedBy: player.id,
+  });
+  if (!res.ok) return c.json(res, 400);
+  return c.json(res);
+});
+
+apiRoutesApp.get("/group-photo/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.text("No encontrada", 404);
+  const { getPhoto } = await import("@/lib/championship-photos");
+  const photo = await getPhoto(id);
+  if (!photo) return c.text("No encontrada", 404);
+  const { getPlayerGroupRole } = await import("@/lib/session");
+  const { isSuperAdmin } = await import("@/lib/superadmin");
+  if (!(await getPlayerGroupRole(photo.groupId)) && !(await isSuperAdmin())) return c.text("No autorizado", 403);
+  const bin = atob(photo.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Response(bytes, {
+    headers: { "Content-Type": photo.mime, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+  });
+});
+
 // ─── Carta pública del jugador ──────────────────────────────────────────────
 apiRoutesApp.get("/public/carta", async (c) => {
   const parsed = await parseCardCode(String(c.req.query("c") || ""));

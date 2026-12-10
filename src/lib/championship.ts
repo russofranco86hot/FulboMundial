@@ -38,6 +38,8 @@ export type ArchivedChampionship = {
     totalGoals: number;
     totalAssists: number;
   }[];
+  /** Torneo al que pertenecen las fotos (championship_photos.photo_key). */
+  photoKey?: string;
 };
 
 export type ChampionshipInfo = {
@@ -503,8 +505,12 @@ export async function closeAndStartNewChampionship(opts: {
     throw new Error("Grupo no encontrado.");
   }
 
-  const [standings, topScorers, info, summary] = await Promise.all([
-    getStandings(opts.groupId),
+  const { loadTournamentStats } = await import("./tournament");
+  const { tournamentPhotoKey } = await import("./championship-photos");
+  const [tournament, topScorers, info, summary] = await Promise.all([
+    // Tabla completa del torneo: getStandings oculta a quien faltó a alguno de los últimos 5
+    // partidos y podía dejar al campeón fuera del archivo.
+    loadTournamentStats(group),
     getGroupTopScorers(opts.groupId, 10),
     getChampionshipInfo(opts.groupId, group),
     generateChampionshipSummary(opts.groupId),
@@ -520,15 +526,16 @@ export async function closeAndStartNewChampionship(opts: {
     playedMatchesCount: info?.playedMatchesCount ?? 0,
     closedAt: new Date().toISOString(),
     summary,
-    standings: standings.map((s) => ({
+    standings: tournament.table.map((s) => ({
       playerId: s.playerId,
       name: s.name,
       pts: s.pts,
-      gp: s.gp,
+      gp: s.played,
       won: s.won,
       drawn: s.drawn,
       lost: s.lost,
     })),
+    photoKey: tournamentPhotoKey(group.championshipStartedAt),
     topScorers: topScorers.map((t) => ({
       playerId: t.playerId,
       name: t.name,

@@ -1,3 +1,5 @@
+import { loadTournamentStats, waPodiumMessage } from "@/lib/tournament";
+import { listPhotos, tournamentPhotoKey } from "@/lib/championship-photos";
 import { getTeamPoll, buildPollView, poolKeysFrom } from "@/lib/team-polls";
 import { loadCredentialAudit } from "@/lib/security-audit";
 import { loadPlayerCard, createCardCode } from "@/lib/player-card";
@@ -457,6 +459,41 @@ pageDataApp.get("/group/:groupSlug/carta", async (c) => {
     card,
     shareUrl: code ? `${(process.env.APP_URL || "https://fulbomundial.com.ar").replace(/\/$/, "")}/c/${code}` : null,
     members,
+  });
+});
+
+// Pantalla del torneo: podio, destacados, tabla completa y fotos.
+pageDataApp.get("/group/:groupSlug/torneo", async (c) => {
+  const acc = await resolveGroupAccess(c.req.param("groupSlug"));
+  if ("authRequired" in acc || "notFound" in acc || acc.access !== "granted") {
+    return c.json({ blocked: true });
+  }
+  const { group, player, role } = acc;
+  const photoKey = tournamentPhotoKey(group.championshipStartedAt);
+  const [championship, stats, photos, isAdmin] = await Promise.all([
+    getChampionshipInfo(group.id, group),
+    loadTournamentStats(group),
+    listPhotos(group.id, photoKey).catch(() => []),
+    isGroupAdmin(group.id),
+  ]);
+  const appUrl = (process.env.APP_URL || "https://fulbomundial.com.ar").replace(/\/$/, "");
+  const finished = Boolean(championship?.isFinishedChampionship);
+  return c.json({
+    group: { id: group.id, name: group.name, slug: group.slug },
+    championship,
+    stats,
+    photos,
+    isAdmin,
+    isMember: Boolean(role),
+    myPlayerId: player?.id ?? null,
+    shareText: waPodiumMessage({
+      championshipName: championship?.name || "Torneo",
+      groupName: group.name,
+      podium: stats.podium,
+      highlights: stats.highlights,
+      finished,
+      url: `${appUrl}/grupos/${group.slug}/torneo`,
+    }),
   });
 });
 

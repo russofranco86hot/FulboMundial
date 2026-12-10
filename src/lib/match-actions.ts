@@ -187,8 +187,34 @@ export async function openNextMatch(opts: {
     );
     const targetUrl = groupMeta?.slug ? `/grupos/${groupMeta.slug}` : "/";
 
+    // Recta final: cuando quedan 3 o 2 fechas, el aviso de lista lo dice y muestra el podio.
+    let closingTitle: string | null = null;
+    let closingBody: string | null = null;
+    if (targetGroupId && groupMeta?.championshipEndDate && !isLast) {
+      try {
+        const { remainingWeeklyDates, loadTournamentStats } = await import("./tournament");
+        const left = remainingWeeklyDates(matchDate, groupMeta.championshipEndDate);
+        if (left === 2 || left === 3) {
+          const { groups } = await import("@/db/schema");
+          const g = (await db.select().from(groups).where(eq(groups.id, targetGroupId)).limit(1))[0];
+          const stats = g ? await loadTournamentStats(g) : null;
+          const medals = ["🥇", "🥈", "🥉"];
+          const podium = (stats?.podium ?? []).map((p, i) => `${medals[i]} ${p.name} (${p.pts})`).join(" · ");
+          closingTitle = `⏳ ¡Quedan ${left} fechas para el cierre! Se abrió la lista ⚽`;
+          closingBody = `${podium ? `Así va el podio: ${podium}. ` : ""}Anotate para el ${dateStr}.`;
+        }
+      } catch (err) {
+        console.warn("[openNextMatch] No se pudo calcular la recta final:", err);
+      }
+    }
+
     if (targetGroupId) {
-      await pushToGroupMembers(targetGroupId, {
+      await pushToGroupMembers(targetGroupId, closingTitle ? {
+        title: closingTitle,
+        body: closingBody ?? "",
+        url: groupMeta?.slug ? `/grupos/${groupMeta.slug}/torneo` : targetUrl,
+        tag: `lista-abierta-${match.id}`,
+      } : {
         title: isLast
           ? "🏆 ¡ÚLTIMA FECHA DEL CAMPEONATO! Se abrió la lista ⚽"
           : "¡Se abrió la lista para el próximo partido! ⚽",

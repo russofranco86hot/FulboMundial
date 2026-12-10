@@ -673,10 +673,19 @@ export async function adminGroupSaveResult(formData: FormData) {
     try {
       await generateChampionshipSummary(groupId);
       if (!wasAlreadyFinished || !groupRow?.championshipSummary) {
+        let championLine = "";
+        try {
+          const { loadTournamentStats } = await import("@/lib/tournament");
+          const stats = groupRow ? await loadTournamentStats({ ...groupRow, id: groupId }) : null;
+          const medals = ["🥇", "🥈", "🥉"];
+          if (stats?.podium.length) championLine = stats.podium.map((p, i) => `${medals[i]} ${p.name}`).join(" · ") + ". ";
+        } catch (err) {
+          console.warn("[adminGroupSaveResult] podio:", err);
+        }
         await pushToGroupMembers(groupId, {
           title: `🏆 ¡Finalizó el campeonato en ${groupRow?.name || "el grupo"}!`,
-          body: "Se cerró el último partido del torneo. ¡Ya está disponible el resumen oficial con notas y premios en el Historial!",
-          url: `/grupos/${groupSlug}/historial`,
+          body: `${championLine}Mirá el podio, los destacados y subí la foto del campeón.`,
+          url: `/grupos/${groupSlug}/torneo`,
           tag: `championship-end-${groupId}-${match.id}`,
         });
       }
