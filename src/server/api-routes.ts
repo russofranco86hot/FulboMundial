@@ -564,9 +564,56 @@ apiRoutesApp.post("/webhooks/stripe", async (c) => {
 });
 
 // ─── Crons (HTTP + Scheduled Trigger Helpers) ───────────────────────────────
+/**
+ * Red de seguridad semanal: para cada grupo sin partido activo que jugó hace poco y no terminó el
+ * torneo, abre el próximo partido en su día y hora. Nunca toca partidos existentes.
+ */
 export async function executeOpenSignupsCron() {
-  const match = await openNextMatch({ notify: true });
-  return { ok: true, matchId: match.id, matchDate: match.matchDate };
+  const { shouldAutoOpenNextMatch, resolveNextMatchDate } = await import("@/lib/match-actions");
+  const { isLastChampionshipMatch } = await import("@/lib/championship");
+  const allGroups = await db.select().from(groups);
+  const opened: { groupId: number; matchId: number; matchDate: Date }[] = [];
+
+  for (const g of allGroups) {
+    try {
+      const [active] = await db
+        .select({ id: matches.id })
+        .from(matches)
+        .where(and(eq(matches.groupId, g.id), sql`${matches.status} <> 'finished'`))
+        .limit(1);
+      const [last] = await db
+        .select({ matchDate: matches.matchDate, capacity: matches.capacity, format: matches.format })
+        .from(matches)
+        .where(eq(matches.groupId, g.id))
+        .orderBy(sql`${matches.matchDate} DESC`)
+        .limit(1);
+      const lastWasFinal = last
+        ? isLastChampionshipMatch(last.matchDate, g.championshipEndDate, g.defaultDayOfWeek)
+        : false;
+      if (
+        !shouldAutoOpenNextMatch({
+          hasActiveMatch: Boolean(active),
+          lastMatchDate: last?.matchDate ?? null,
+          lastWasFinalChampionshipMatch: lastWasFinal,
+        })
+      ) {
+        continue;
+      }
+      const match = await openNextMatch({
+        groupId: g.id,
+        matchDate: resolveNextMatchDate(g, last?.matchDate ?? null),
+        capacity: g.defaultCapacity ?? last?.capacity ?? 10,
+        format: g.format ?? last?.format ?? "F5",
+        teamAName: g.teamAName ?? undefined,
+        teamBName: g.teamBName ?? undefined,
+        notify: true,
+      });
+      opened.push({ groupId: g.id, matchId: match.id, matchDate: match.matchDate });
+    } catch (err) {
+      console.error("[cron/open-signups] Error en grupo", g.id, err);
+    }
+  }
+  return { ok: true, opened };
 }
 
 export async function executeCloseSignupsCron() {

@@ -97,3 +97,35 @@ test("fechas ART: partido 22:00, cierre 24 h antes, apertura miércoles previo 2
   assert.equal(formatArt(opensAt, "HH:mm"), "23:00");
   assert.ok(opensAt.getTime() < closesAt.getTime());
 });
+
+// ─── Próximo partido (bug: se abría a las 23:00 / fecha rara) ───────────────
+import { resolveNextMatchDate, shouldAutoOpenNextMatch } from "../src/lib/match-actions";
+
+test("próximo partido: miércoles 22:00 aunque el cron corra el miércoles 23:00", () => {
+  const grupo = { defaultDayOfWeek: 3, defaultTime: "22:00" };
+  const ultimo = new Date("2026-12-10T01:00:00Z"); // miércoles 09/12 22:00 ART
+  const cron = new Date("2026-12-10T02:00:00Z"); // miércoles 09/12 23:00 ART (cron "0 2 * * 4")
+  const next = resolveNextMatchDate(grupo, ultimo, cron);
+  assert.equal(formatArt(next, "EEEE dd/MM HH:mm"), "miércoles 16/12 22:00");
+});
+
+test("próximo partido: si el último quedó viejo, toma el próximo día habitual desde hoy", () => {
+  const grupo = { defaultDayOfWeek: 3, defaultTime: "22:00" };
+  const next = resolveNextMatchDate(grupo, new Date("2026-10-01T01:00:00Z"), new Date("2026-12-10T15:00:00Z"));
+  assert.equal(formatArt(next, "EEEE dd/MM HH:mm"), "miércoles 16/12 22:00");
+});
+
+test("próximo partido: sin día configurado mantiene el día y la hora del último", () => {
+  const next = resolveNextMatchDate({ defaultDayOfWeek: null, defaultTime: null }, new Date("2026-12-09T00:30:00Z"), new Date("2026-12-09T03:00:00Z"));
+  assert.equal(formatArt(next, "EEEE dd/MM HH:mm"), "martes 15/12 21:30");
+});
+
+test("cron: solo abre si no hay partido activo, jugó hace poco y no terminó el torneo", () => {
+  const now = new Date("2026-12-10T02:00:00Z");
+  const reciente = new Date("2026-12-10T01:00:00Z");
+  assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: false, lastMatchDate: reciente, lastWasFinalChampionshipMatch: false, now }), true);
+  assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: true, lastMatchDate: reciente, lastWasFinalChampionshipMatch: false, now }), false, "ya hay partido abierto (el que se creó al cargar el resultado)");
+  assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: false, lastMatchDate: reciente, lastWasFinalChampionshipMatch: true, now }), false, "terminó el torneo");
+  assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: false, lastMatchDate: new Date("2026-10-01T00:00:00Z"), lastWasFinalChampionshipMatch: false, now }), false, "grupo abandonado");
+  assert.equal(shouldAutoOpenNextMatch({ hasActiveMatch: false, lastMatchDate: null, lastWasFinalChampionshipMatch: false, now }), false, "grupo sin partidos");
+});

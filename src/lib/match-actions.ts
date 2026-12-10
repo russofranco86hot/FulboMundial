@@ -1,6 +1,6 @@
 import { db, matches, signups, type Match } from "@/db";
-import { and, eq } from "drizzle-orm";
-import { artWallTimeToUtc, ART_TZ, formatArt } from "./time";
+import { and, desc, eq } from "drizzle-orm";
+import { artWallTimeToUtc, ART_TZ, formatArt, nextGroupMatchDate } from "./time";
 import { toZonedTime } from "date-fns-tz";
 import { getSelection } from "./queries";
 import { pushToAll, pushToGroupMembers, pushToPlayer } from "./push";
@@ -15,6 +15,48 @@ export function signupWindow(matchDate: Date): { opensAt: Date; closesAt: Date }
   const pz = toZonedTime(prev, ART_TZ);
   const opensAt = artWallTimeToUtc(pz.getFullYear(), pz.getMonth() + 1, pz.getDate(), 23, 0);
   return { opensAt, closesAt };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Fecha del próximo partido cuando nadie la indica: día y hora habituales del grupo, una semana
+ * después del último partido (o el próximo de ese día si el último ya quedó viejo).
+ *
+ * Antes se usaba "ahora + 7 días": el cron de los miércoles 23:00 creaba un partido duplicado
+ * a las 23:00 en vez de a la hora del grupo.
+ */
+export function resolveNextMatchDate(
+  group: { defaultDayOfWeek?: number | null; defaultTime?: string | null } | null,
+  lastMatchDate: Date | string | null | undefined,
+  now: Date = new Date()
+): Date {
+  const time = group?.defaultTime || "21:00";
+  const fromLast = lastMatchDate ? nextGroupMatchDate(group?.defaultDayOfWeek, time, now, lastMatchDate) : null;
+  if (fromLast && fromLast.getTime() > now.getTime()) return fromLast;
+  return nextGroupMatchDate(
+    group?.defaultDayOfWeek ?? (lastMatchDate ? null : 3),
+    time,
+    now,
+    null
+  );
+}
+
+/**
+ * Decide si el cron debe abrir automáticamente el próximo partido de un grupo. Es una red de
+ * seguridad: lo normal es que se abra al cargar el resultado. Solo abre si no hay partido activo,
+ * el grupo jugó hace poco (no despierta grupos abandonados) y el torneo no terminó.
+ */
+export function shouldAutoOpenNextMatch(opts: {
+  hasActiveMatch: boolean;
+  lastMatchDate: Date | string | null | undefined;
+  lastWasFinalChampionshipMatch: boolean;
+  now?: Date;
+}): boolean {
+  if (opts.hasActiveMatch || !opts.lastMatchDate || opts.lastWasFinalChampionshipMatch) return false;
+  const now = opts.now ?? new Date();
+  const last = new Date(opts.lastMatchDate).getTime();
+  return now.getTime() - last <= 21 * DAY_MS;
 }
 
 /**
@@ -38,7 +80,30 @@ export async function openNextMatch(opts: {
     if (g) targetGroupId = g.id;
   }
 
-  const matchDate = opts.matchDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  let matchDate = opts.matchDate;
+  if (!matchDate) {
+    const { groups } = await import("@/db/schema");
+    const grp = targetGroupId
+      ? (
+          await db
+            .select({ defaultDayOfWeek: groups.defaultDayOfWeek, defaultTime: groups.defaultTime })
+            .from(groups)
+            .where(eq(groups.id, targetGroupId))
+            .limit(1)
+        )[0] ?? null
+      : null;
+    const last = targetGroupId
+      ? (
+          await db
+            .select({ matchDate: matches.matchDate })
+            .from(matches)
+            .where(eq(matches.groupId, targetGroupId))
+            .orderBy(desc(matches.matchDate))
+            .limit(1)
+        )[0]
+      : undefined;
+    matchDate = resolveNextMatchDate(grp, last?.matchDate ?? null);
+  }
   const capacity = opts.capacity ?? 10;
   const format = opts.format ?? "F5";
   const { opensAt, closesAt } = signupWindow(matchDate);
