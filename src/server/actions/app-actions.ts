@@ -98,6 +98,9 @@ export async function withdrawAction(groupId?: number, groupSlug?: string): Prom
   if (match.status !== "open") {
     await handlePostCloseWithdrawal(match, before);
   }
+  // Si los equipos ya estaban armados: sale el que se bajó, entra el suplente, y se avisa al admin.
+  const { syncTeamsAfterLineupChange } = await import("@/lib/lineup-sync");
+  await syncTeamsAfterLineupChange(match, before, { notifyAdmins: true, groupSlug });
 
   if (groupSlug) {
     revalidatePath(`/grupos/${groupSlug}`);

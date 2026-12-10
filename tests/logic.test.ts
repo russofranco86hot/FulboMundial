@@ -161,3 +161,42 @@ test("alternativas: con pocos jugadores devuelve las que existan sin romperse", 
   assert.ok(alts.length >= 1 && alts.length <= 4);
   assert.deepEqual(buildTeamAlternatives([], 1), []);
 });
+
+// ─── Baja con equipos armados ───────────────────────────────────────────────
+import { planTeamSync, describePlan } from "../src/lib/lineup-sync";
+
+const rowsAB = [
+  { id: 1, team: "A" as const, playerId: 10, isGuest: false },
+  { id: 2, team: "A" as const, playerId: 11, isGuest: false },
+  { id: 3, team: "B" as const, playerId: 12, isGuest: false },
+  { id: 4, team: "B" as const, playerId: 13, isGuest: false },
+];
+
+test("baja: el suplente entra en el mismo equipo del que se bajó", () => {
+  const plan = planTeamSync(rowsAB, [10, 11, 12, 13], [10, 11, 13, 20]); // se baja 12 (B), sube 20
+  assert.deepEqual(plan.replacements, [{ rowId: 3, outId: 12, inId: 20, team: "B" }]);
+  assert.equal(plan.removals.length + plan.additions.length, 0);
+  const txt = describePlan(plan, new Map([[12, "Juan"], [20, "Pedro"]]), { A: "Claro", B: "Oscuro" });
+  assert.deepEqual(txt, ["Se bajó Juan: entró Pedro en Oscuro."]);
+});
+
+test("baja: sin suplente, el equipo queda con uno menos", () => {
+  const plan = planTeamSync(rowsAB, [10, 11, 12, 13], [10, 11, 13]);
+  assert.deepEqual(plan.removals, [{ rowId: 3, outId: 12, team: "B" }]);
+  assert.equal(plan.replacements.length, 0);
+});
+
+test("baja: sin equipos armados o sin cambios no hace nada", () => {
+  const vacio = planTeamSync([], [1, 2], [2, 3]);
+  assert.equal(vacio.replacements.length + vacio.removals.length + vacio.additions.length, 0);
+  const igual = planTeamSync(rowsAB, [10, 11, 12, 13], [10, 11, 12, 13]);
+  assert.equal(igual.replacements.length + igual.removals.length + igual.additions.length, 0);
+});
+
+test("baja: un titular nuevo sin reemplazo va al equipo con menos jugadores; invitados no se tocan", () => {
+  const rows = [...rowsAB.slice(0, 3), { id: 9, team: "B" as const, playerId: 99, isGuest: true }];
+  const plan = planTeamSync(rows, [10, 11, 12], [10, 11, 12, 30]); // A=2, B=2 → empate → A
+  assert.deepEqual(plan.additions, [{ inId: 30, team: "A" }]);
+  const conInvitado = planTeamSync(rows, [10, 11, 12], [10, 11, 12]);
+  assert.equal(conInvitado.removals.length, 0, "el invitado (99) no está en la lista pero no se saca");
+});

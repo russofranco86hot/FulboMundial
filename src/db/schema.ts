@@ -512,3 +512,14 @@ export const teamPolls = pgTable("team_polls", {
   chosenIndex: integer("chosen_index"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ─── match_lineup_changes (bajas con equipos armados, para avisar al admin) ─
+export const matchLineupChanges = pgTable("match_lineup_changes", {
+  id: serial("id").primaryKey(),
+  matchId: integer("match_id")
+    .notNull()
+    .references(() => matches.id, { onDelete: "cascade" }),
+  summary: text("summary").notNull(),
+  dismissed: boolean("dismissed").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

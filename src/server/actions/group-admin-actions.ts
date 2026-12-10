@@ -8,6 +8,7 @@ import { getCurrentMatch, getStandings, getSelection } from "@/lib/queries";
 import { openNextMatch, closeSignups, recomputeFinalStatuses } from "@/lib/match-actions";
 import { buildBalancedTeams, buildTeamAlternatives, type TeamPlayer } from "@/lib/teams";
 import { pushToAll, pushToGroupMembers } from "@/lib/push";
+import { syncTeamsAfterLineupChange } from "@/lib/lineup-sync";
 import { parseSignupPriorityOrder } from "@/lib/selection";
 import { getAdvancedStats } from "@/lib/stats";
 import { notifyMatchCompletionAndAchievements } from "@/lib/achievements";
@@ -240,6 +241,7 @@ export async function adminGroupToggleSignup(formData: FormData) {
   const action = String(formData.get("action")); // "add" | "remove"
   const match = await getCurrentMatch(groupId);
   if (!match || !playerId) return;
+  const beforePlaying = (await getSelection(match)).filter((s) => s.status === "playing").map((s) => s.playerId);
 
   const existing = (
     await db
@@ -270,6 +272,8 @@ export async function adminGroupToggleSignup(formData: FormData) {
   if (match.status !== "open") {
     await recomputeFinalStatuses(match);
   }
+  // Lo hizo el admin: se sincronizan los equipos y queda el aviso en su panel (sin push).
+  await syncTeamsAfterLineupChange(match, beforePlaying, { notifyAdmins: false, groupSlug });
   refreshGroup(groupSlug);
 }
 
@@ -329,6 +333,7 @@ export async function adminGroupMoveToSubstitute(formData: FormData) {
   if (!match || !playerId) return;
 
   const selection = await getSelection(match);
+  const beforePlaying = selection.filter((s) => s.status === "playing").map((s) => s.playerId);
   const currentIndex = selection.findIndex((s) => s.playerId === playerId);
   if (currentIndex === -1) return;
 
@@ -350,6 +355,7 @@ export async function adminGroupMoveToSubstitute(formData: FormData) {
   if (match.status !== "open") {
     await recomputeFinalStatuses(match);
   }
+  await syncTeamsAfterLineupChange(match, beforePlaying, { notifyAdmins: false, groupSlug });
   refreshGroup(groupSlug);
 }
 
@@ -369,6 +375,7 @@ export async function adminGroupMoveToPlaying(formData: FormData) {
   if (!match || !playerId) return;
 
   const selection = await getSelection(match);
+  const beforePlaying = selection.filter((s) => s.status === "playing").map((s) => s.playerId);
   const currentIndex = selection.findIndex((s) => s.playerId === playerId);
   if (currentIndex === -1) return;
 
@@ -390,6 +397,7 @@ export async function adminGroupMoveToPlaying(formData: FormData) {
   if (match.status !== "open") {
     await recomputeFinalStatuses(match);
   }
+  await syncTeamsAfterLineupChange(match, beforePlaying, { notifyAdmins: false, groupSlug });
   refreshGroup(groupSlug);
 }
 
@@ -448,6 +456,8 @@ export async function adminGroupGenerateTeams(formData: FormData) {
     })),
   ];
   if (rows.length) await db.insert(teams).values(rows);
+  // Equipos nuevos: los avisos de cambios anteriores ya no aplican.
+  await import("@/lib/lineup-sync").then((m) => m.dismissLineupChanges(match.id)).catch(() => {});
   refreshGroup(groupSlug);
 }
 
@@ -1196,5 +1206,21 @@ export async function adminGroupDeleteTeamPoll(formData: FormData) {
   if (!match) return;
   const { deleteTeamPoll } = await import("@/lib/team-polls");
   await deleteTeamPoll(match.id);
+  refreshGroup(groupSlug);
+}
+
+// ─── Avisos de cambios en los equipos ─────────────────────────────────────
+export async function adminGroupResolveLineupChange(formData: FormData) {
+  const groupId = Number(formData.get("groupId"));
+  const groupSlug = String(formData.get("groupSlug"));
+  const decision = String(formData.get("decision")); // "regenerate" | "keep"
+  await requireGroupAdmin(groupId);
+  const match = await getCurrentMatch(groupId);
+  if (!match) return;
+  if (decision === "regenerate") {
+    await adminGroupGenerateTeams(formData);
+  }
+  const { dismissLineupChanges } = await import("@/lib/lineup-sync");
+  await dismissLineupChanges(match.id);
   refreshGroup(groupSlug);
 }

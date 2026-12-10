@@ -137,3 +137,7 @@ export async function adminGroupGenerateChampionshipSummary(formData: FormData):
 export async function adminGroupStartNewChampionship(formData: FormData): Promise<void> {
   await callRpc<void>("group-admin", "adminGroupStartNewChampionship", [formData]);
 }
+
+export async function adminGroupResolveLineupChange(formData: FormData): Promise<void> {
+  await callRpc<void>("group-admin", "adminGroupResolveLineupChange", [formData]);
+}

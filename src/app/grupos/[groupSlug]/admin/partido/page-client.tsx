@@ -17,6 +17,7 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
+  AlertTriangle,
 } from "lucide-react";
 import { formatArt, nextGroupMatchDate } from "@/lib/time";
 import { waListMessage, waTeamsMessage } from "@/lib/whatsapp";
@@ -25,6 +26,7 @@ import {
   adminOpenGroupMatch,
   adminGroupToggleSignup,
   adminGroupGenerateTeams,
+  adminGroupResolveLineupChange,
   adminGroupAddGuest,
   adminGroupAddPlayerToTeam,
   adminGroupPushTeams,
@@ -48,6 +50,7 @@ import { useApiData, useRouteParams } from "@/lib/client-api";
 
 type AdminPartidoData = {
   teamPoll?: TeamPollView | null;
+  lineupChanges?: { id: number; summary: string; createdAt: string }[];
   allowed: boolean;
   group?: {
     id: number;
@@ -663,6 +666,46 @@ function GroupAdminPartidoContent() {
             ))}
         </div>
       </details>
+
+      {(data.lineupChanges?.length ?? 0) > 0 && (
+        <div role="alert" className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 dark:bg-amber-900/20 space-y-3">
+          <p className="flex items-center gap-2 font-extrabold text-amber-900 dark:text-amber-200">
+            <AlertTriangle size={18} /> Cambió la formación de los equipos
+          </p>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-amber-900 dark:text-amber-100">
+            {data.lineupChanges!.flatMap((c) => c.summary.split("\n")).map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+          <p className="text-xs text-amber-800 dark:text-amber-300">
+            Ya hicimos el reemplazo en el mismo equipo. ¿Querés regenerar los equipos para que queden parejos?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(["regenerate", "keep"] as const).map((decision) => (
+              <form key={decision} action={adminGroupResolveLineupChange}>
+                <input type="hidden" name="groupId" value={group.id} />
+                <input type="hidden" name="groupSlug" value={group.slug} />
+                <input type="hidden" name="decision" value={decision} />
+                <button
+                  className={
+                    decision === "regenerate"
+                      ? "btn-primary px-3 py-2 text-xs flex items-center gap-1.5"
+                      : "btn-ghost px-3 py-2 text-xs"
+                  }
+                >
+                  {decision === "regenerate" ? (
+                    <>
+                      <Shuffle size={14} /> Regenerar equipos
+                    </>
+                  ) : (
+                    "Dejar así"
+                  )}
+                </button>
+              </form>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="card space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2">

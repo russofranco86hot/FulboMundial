@@ -677,6 +677,9 @@ pageDataApp.get("/group/:groupSlug/admin/partido", async (c) => {
     players: playersRaw.filter((p) => !p.isGuest),
     paymentConfig,
     playerPaymentsList,
+    lineupChanges: await import("@/lib/lineup-sync")
+      .then((m) => m.getPendingLineupChanges(match!.id))
+      .catch(() => []),
     teamPoll: await getTeamPoll(match.id)
       .then((poll) =>
         poll ? buildPollView(poll, { isAdmin: true, poolKeys: poolKeysFrom(selection, teamRows) }) : null
