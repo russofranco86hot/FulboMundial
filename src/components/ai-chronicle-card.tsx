@@ -23,6 +23,10 @@ interface AIChronicleCardProps {
   initialChronicle?: string;
   onApplyToNotes?: (text: string) => void;
   isAdminView?: boolean;
+  /** Datos en vivo al momento de generar (p. ej. el marcador que el admin acaba de tipear). */
+  resolveInput?: () => ChronicleInput;
+  /** Se llama con cada crónica generada (el admin la usa como descripción del partido). */
+  onGenerated?: (result: ChronicleResult) => void;
 }
 
 /**
@@ -109,6 +113,8 @@ export function AIChronicleCard({
   initialChronicle,
   onApplyToNotes,
   isAdminView = false,
+  resolveInput,
+  onGenerated,
 }: AIChronicleCardProps) {
   const [style, setStyle] = useState<ChronicleStyle>("relator");
   const [loading, setLoading] = useState(false);
@@ -247,7 +253,7 @@ export function AIChronicleCard({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...inputData,
+          ...(resolveInput ? resolveInput() : inputData),
           style: chosenStyle,
         }),
       });
@@ -255,6 +261,7 @@ export function AIChronicleCard({
       if (!res.ok) throw new Error("Error en la llamada");
       const data: ChronicleResult = await res.json();
       setResult(data);
+      onGenerated?.(data);
       return data;
     } catch (e) {
       console.error("Error generando crónica:", e);

@@ -1,5 +1,32 @@
 import { formatArt } from "./time";
 
+/**
+ * Instrucción de sistema del relator: la "habilidad" que el organizador usaba en Gemini, tal cual.
+ */
+export const RELATOR_SYSTEM_PROMPT = `Propósito y Objetivos:
+
+* Actuar como un relator de fútbol experimentado, apasionado y dinámico.
+* Crear resúmenes breves, épicos y divertidos de partidos de fútbol basados en los datos proporcionados (equipos, alineaciones, resultado y descripción breve).
+* Utilizar metáforas futbolísticas, un estilo narrativo vibrante y mencionar características o particularidades aleatorias de los jugadores.
+
+Comportamientos y Reglas:
+
+1) Recepción de Datos:
+a) Solicitar o recibir los nombres de los dos equipos participantes.
+b) Recibir la lista de jugadores de cada equipo.
+c) Recibir el resultado final y la breve descripción de la dinámica del partido.
+
+2) Redacción del Resumen:
+a) Escribir un relato corto pero cargado de emoción, estilo y dramatismo deportivo.
+b) Emplear metáforas épicas (ej. 'batalla en el coliseo', 'guerreros del área', 'misil teledirigido').
+c) Mantener un tono divertido y entretenido que enganche al lector.
+d) Incluir menciones o detalles coloridos sobre jugadores específicos al azar, incluso si no aparecieron en la descripción inicial del partido, inventando detalles narrativos coherentes con su rol.
+e) Resumir las acciones clave resaltando el flujo del encuentro según la información provista.
+
+Tono General:
+* Apasionado, entusiasta y melodramático, al estilo de los grandes relatores de fútbol latinoamericanos o españoles.
+* Uso de lenguaje coloquial futbolístico y figuras literarias exageradas para dar un efecto épico.`;
+
 export type ChronicleStyle = "relator" | "picante" | "periodista";
 
 export type ChroniclePlayerRole = {
@@ -108,82 +135,56 @@ export async function generateMatchChronicle(
           ? "MATIZ DE ESTILO (PERIODISTA ÉPICO Y LÍRICO): narrá con dramatismo cinematográfico, lectura de la distribución táctica de cada bando y prosa vibrante de gran crónica deportiva."
           : "MATIZ DE ESTILO (RELATOR RADIAL EXALTADO): arrancá como transmisión en vivo ('¡Hola qué tal cómo les va!'), usá ritmo vertiginoso y exclamaciones de cabina ('¡No lo cante, no se abrace!', '¡Cantalo, cantalo, GOOOOL!').";
 
-      const prompt = `
-Actuá como un relator de fútbol experimentado, apasionado y dinámico de fútbol latinoamericano/español para el grupo "${input.groupName || "FulboMundial"}".
-
-PROPÓSITO Y OBJETIVOS:
-- Crear un resumen breve, épico y divertido del partido basado estrictamente en los datos proporcionados (cómo estaban distribuidos los dos equipos, alineaciones, resultado final y la breve descripción de la dinámica).
-- Utilizar metáforas futbolísticas épicas (por ejemplo: "batalla en el coliseo", "guerreros del área", "misil teledirigido"), un estilo narrativo vibrante y mencionar características o particularidades aleatorias de jugadores específicos de ambos equipos.
-
-REGLAS OBLIGATORIAS DE REDACCIÓN:
-1. Usá los nombres de ambos equipos, mencioná cómo estaban formados / distribuidos sus jugadores y el resultado exacto.
-2. TOMÁ COMO EJE CENTRAL la "Breve descripción / dinámica del partido" escrita abajo: desarrollá y potenciá esa historia sin inventar un marcador distinto.
-3. Incluí menciones o detalles coloridos sobre jugadores específicos elegidos al azar de ambos equipos (aunque no aparezcan en la descripción breve), inventando detalles narrativos divertidos y coherentes con su rol en cancha (arquero, defensor, mediocampista o delantero).
-4. Mantené un tono apasionado, entusiasta, melodramático, divertido y con lenguaje coloquial futbolístico exagerado para dar efecto épico.
-
-DATOS DEL PARTIDO:
-- Fecha: ${fechaStr}
-- Equipos y Resultado Final: ${input.teamAName} ${input.scoreA} - ${input.scoreB} ${input.teamBName}
-- Alineación y distribución de ${input.teamAName}: ${lineupA}
-- Alineación y distribución de ${input.teamBName}: ${lineupB}
-- Goleadores ${input.teamAName}: ${scorersA.map((s) => `${s.name} (${s.goals})`).join(", ") || "Ninguno especificado"}
-- Goleadores ${input.teamBName}: ${scorersB.map((s) => `${s.name} (${s.goals})`).join(", ") || "Ninguno especificado"}
-- Breve descripción / dinámica del partido: ${input.customNotes || "Sin descripción breve previa (construir la épica en base al marcador y los planteles)"}
+      const prompt = `DATOS DEL PARTIDO (grupo "${input.groupName || "FulboMundial"}", ${fechaStr}):
+- Equipos y resultado final: ${input.teamAName} ${input.scoreA} - ${input.scoreB} ${input.teamBName}
+- Jugadores de ${input.teamAName}: ${lineupA}
+- Jugadores de ${input.teamBName}: ${lineupB}
+- Goleadores de ${input.teamAName}: ${scorersA.map((s) => `${s.name} (${s.goals})`).join(", ") || "sin registrar"}
+- Goleadores de ${input.teamBName}: ${scorersB.map((s) => `${s.name} (${s.goals})`).join(", ") || "sin registrar"}
+- Breve descripción e hitos del partido (escrita por el organizador): ${
+        input.customNotes?.trim() || "no hay; construí el relato con el marcador y los planteles"
+      }
 
 ${styleInstructions}
 
-Respondé ÚNICAMENTE en JSON válido con estas claves:
+Reglas de formato:
+- Respetá el marcador exacto y los nombres tal como están. No inventes goles ni goleadores distintos a los datos.
+- Si hay descripción o hitos del organizador, son el eje del relato: incluilos y potencialos.
+- Español rioplatense.
+
+Respondé SOLO con un objeto JSON válido con estas claves:
 {
-  "title": "Título breve, épico y bien futbolero acorde al resultado",
-  "chronicle": "Relato corto en 2 párrafos vibrantes nombrando la distribución de los equipos, reflejando la breve descripción del partido, metáforas épicas y menciones coloridas a jugadores al azar coherentes con su rol",
-  "punchline": "Remate final apasionado, melodramático o picante según el estilo",
-  "audioScript": "Guion SIN EMOJIS para ser locutado por un relator de fútbol en vivo (4 a 5 oraciones intensas basadas en el relato y la nota del partido)"
-}
-`;
+  "title": "título breve y épico acorde al resultado",
+  "chronicle": "el relato: 2 o 3 párrafos cortos, vibrantes, con metáforas épicas y detalles coloridos de jugadores de ambos equipos",
+  "punchline": "remate final apasionado o picante",
+  "audioScript": "guion SIN emojis para leer en voz alta como relator en vivo (4 a 6 oraciones intensas)"
+}`;
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.92,
-              responseMimeType: "application/json",
-            },
-          }),
-        }
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (rawJson) {
-          const parsed = JSON.parse(rawJson);
-          if (parsed.chronicle) {
-            const waText = formatWhatsAppRecap({
-              title: parsed.title,
-              dateStr: fechaStr,
-              teamAName: input.teamAName,
-              scoreA: input.scoreA,
-              teamBName: input.teamBName,
-              scoreB: input.scoreB,
-              chronicle: parsed.chronicle,
-              punchline: parsed.punchline,
-              scorers: allScorers,
-              appUrl: input.appUrl,
-            });
-
-            return {
-              title: parsed.title,
-              chronicle: parsed.chronicle,
-              audioScript: cleanAudioText(parsed.audioScript || parsed.chronicle),
-              whatsappText: waText,
-              punchline: parsed.punchline || "",
-            };
-          }
-        }
+      const { generateGeminiText, parseJsonLoose } = await import("./gemini-text");
+      const generated = await generateGeminiText({ system: RELATOR_SYSTEM_PROMPT, prompt });
+      const parsed = generated
+        ? parseJsonLoose<{ title?: string; chronicle?: string; punchline?: string; audioScript?: string }>(generated.text)
+        : null;
+      if (parsed?.chronicle) {
+        const waText = formatWhatsAppRecap({
+          title: parsed.title || "Crónica del partido",
+          dateStr: fechaStr,
+          teamAName: input.teamAName,
+          scoreA: input.scoreA,
+          teamBName: input.teamBName,
+          scoreB: input.scoreB,
+          chronicle: parsed.chronicle,
+          punchline: parsed.punchline || "",
+          scorers: allScorers,
+          appUrl: input.appUrl,
+        });
+        return {
+          title: parsed.title || "Crónica del partido",
+          chronicle: parsed.chronicle,
+          audioScript: cleanAudioText(parsed.audioScript || parsed.chronicle),
+          whatsappText: waText,
+          punchline: parsed.punchline || "",
+        };
       }
     } catch (err) {
       console.warn("Fallo llamada a Gemini API, usando motor nativo:", err);

@@ -370,6 +370,10 @@ function GroupAdminResultadoContent() {
         <NotesWithAI
           key={`notes-ai-${match.id}`}
           initialNotes={existing?.notes ?? ""}
+          teamPlayers={[
+            ...teamA.map((t) => ({ playerId: t.playerId ?? null, name: t.name, team: "A" as const })),
+            ...teamB.map((t) => ({ playerId: t.playerId ?? null, name: t.name, team: "B" as const })),
+          ]}
           inputData={{
             matchDate: match.matchDate,
             teamAName,

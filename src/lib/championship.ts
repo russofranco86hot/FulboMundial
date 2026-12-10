@@ -411,22 +411,12 @@ Reglas:
 - Tono emotivo, divertido y futbolero en español rioplatense.
 - Texto plano (sin markdown complejo), máximo 180 palabras.`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.85 },
-          }),
-        }
-      );
-      if (res.ok) {
-        const json = await res.json();
-        const text = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) summary = text;
-      }
+      const { generateGeminiText } = await import("./gemini-text");
+      const generated = await generateGeminiText({
+        system: "Sos un relator y cronista de fútbol argentino apasionado. Escribís en español rioplatense, en texto plano.",
+        prompt,
+      });
+      if (generated?.text) summary = generated.text.trim();
     } catch (err) {
       console.warn("[championship] Error llamando a Gemini para resumen:", err);
     }
