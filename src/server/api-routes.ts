@@ -378,7 +378,7 @@ apiRoutesApp.get("/superadmin/diag/ia", async (c) => {
     claveGemini: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY),
     texto,
     voz: voz.ok
-      ? { ok: true, formato: voz.format, fragmentos: voz.chunks.length, kb: Math.round((voz.chunks[0].length * 0.75) / 1024) }
+      ? { ok: true, modelo: voz.model, formato: voz.format, fragmentos: voz.chunks.length, kb: Math.round((voz.chunks[0].length * 0.75) / 1024) }
       : { ok: false, motivo: voz.reason },
     ms: Date.now() - started,
   });

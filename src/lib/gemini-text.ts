@@ -65,11 +65,18 @@ export async function generateGeminiText(opts: {
 
   for (const model of [...new Set(models)]) {
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-        method: "POST",
-        headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
-        body: JSON.stringify(buildTextRequest(model, opts.system, opts.prompt)),
-      });
+      const call = () =>
+        fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+          method: "POST",
+          headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify(buildTextRequest(model, opts.system, opts.prompt)),
+        });
+      let res = await call();
+      // Saturación temporal (503/429): un reintento corto antes de pasar al modelo siguiente.
+      if (res.status === 503 || res.status === 429) {
+        await new Promise((r) => setTimeout(r, 800));
+        res = await call();
+      }
       if (!res.ok) {
         console.warn(`[gemini-text] ${model} → HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
         continue;

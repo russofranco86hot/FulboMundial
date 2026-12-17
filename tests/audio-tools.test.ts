@@ -2,7 +2,7 @@ import "./setup-env";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { timeStretch, encodeWav, encodeMp3 } from "../src/lib/audio-tools";
-import { relatorTtsRequest, extractAudioBase64, splitForTts, generateRelatorAudio } from "../src/lib/relator-tts";
+import { relatorTtsRequest, extractAudioBase64, splitForTts, generateRelatorAudio, friendlyTtsReason } from "../src/lib/relator-tts";
 
 const SR = 24000;
 function tone(freq: number, seconds: number): Float32Array {
@@ -104,4 +104,29 @@ test("relator: si la API rechaza un formato de voz (400) reintenta con el otro",
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test("relator: ante saturación (503) reintenta y pasa al modelo liviano; mensajes entendibles", async () => {
+  const real = globalThis.fetch;
+  const calls: string[] = [];
+  process.env.GEMINI_API_KEY = "k";
+  globalThis.fetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    calls.push(body.model);
+    if (body.model === "gemini-3.8-flash-tts") {
+      return new Response('{"error":{"message":"gemini-3.8-flash-tts is currently experiencing high demand","code":503}}', { status: 503 });
+    }
+    return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRg==" }] }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const r = await generateRelatorAudio("¡Gol!", "relator");
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.model, "gemini-3.8-flash-lite-tts");
+    assert.deepEqual(calls, ["gemini-3.8-flash-tts", "gemini-3.8-flash-tts", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"], "3 intentos y después el liviano");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.match(friendlyTtsReason(503, '{"error":{"message":"high demand"}}'), /saturada/);
+  assert.match(friendlyTtsReason(403, "API key not valid"), /clave de Gemini/);
+  assert.equal(friendlyTtsReason(503, "x").includes("{"), false, "sin JSON crudo");
 });
