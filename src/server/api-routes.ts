@@ -261,6 +261,7 @@ function splitIntoChunks(text: string, maxLen = 200): string[] {
 }
 
 apiRoutesApp.post("/chronicle/tts", async (c) => {
+  let geminiReason = "";
   try {
     const blocked = await guardAiRequest();
     if (blocked) return c.json({ ok: false, error: blocked.error }, blocked.status);
@@ -270,15 +271,17 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
       return c.json({ error: "Texto vacío" }, 400);
     }
 
-    // 1) Gemini TTS: una sola pista con entonación de relator (WAV).
+    // 1) Gemini TTS con entonación de relator (uno o más WAV en orden).
     const style = ["relator", "picante", "periodista"].includes(String(body.style))
       ? (body.style as "relator" | "picante" | "periodista")
       : "relator";
     try {
       const { generateRelatorAudio } = await import("@/lib/relator-tts");
-      const wav = await generateRelatorAudio(rawText, style);
-      if (wav) return c.json({ ok: true, format: "wav", audio: wav });
+      const r = await generateRelatorAudio(rawText, style, (body as { voice?: string }).voice ?? null);
+      if (r.ok) return c.json({ ok: true, format: "wav", provider: "gemini", chunks: r.chunks });
+      geminiReason = r.reason;
     } catch (err) {
+      geminiReason = err instanceof Error ? err.message : "error desconocido";
       console.warn("[api/chronicle/tts] Gemini TTS falló, uso el respaldo:", err);
     }
 
@@ -307,10 +310,10 @@ apiRoutesApp.post("/chronicle/tts", async (c) => {
       })
     );
 
-    return c.json({ ok: true, format: "mp3-chunks", chunks: audioBase64List });
+    return c.json({ ok: true, format: "mp3-chunks", provider: "respaldo", geminiReason, chunks: audioBase64List });
   } catch (err) {
     console.warn("[api/chronicle/tts] Fallback required:", err);
-    return c.json({ ok: false, error: "Fallback to local male voice" }, 502);
+    return c.json({ ok: false, error: "No se pudo generar la voz del relator.", reason: geminiReason || String((err as Error)?.message || err).slice(0, 200) }, 502);
   }
 });
 
@@ -356,6 +359,28 @@ apiRoutesApp.get("/group-photo/:id", async (c) => {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new Response(bytes, {
     headers: { "Content-Type": photo.mime, "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff" },
+  });
+});
+
+// ─── Diagnóstico de IA (solo dueño) ─────────────────────────────────────────
+// Abrir https://fulbomundial.com.ar/api/superadmin/diag/ia logueado como dueño.
+apiRoutesApp.get("/superadmin/diag/ia", async (c) => {
+  const { isSuperAdmin } = await import("@/lib/superadmin");
+  if (!(await isSuperAdmin())) return c.json({ error: "No autorizado" }, 403);
+  const { diagnoseGeminiText } = await import("@/lib/gemini-text");
+  const { generateRelatorAudio } = await import("@/lib/relator-tts");
+  const started = Date.now();
+  const [texto, voz] = await Promise.all([
+    diagnoseGeminiText(),
+    generateRelatorAudio("¡Gooool! ¡Golazo de prueba de FulboMundial!", "relator"),
+  ]);
+  return c.json({
+    claveGemini: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY),
+    texto,
+    voz: voz.ok
+      ? { ok: true, formato: voz.format, fragmentos: voz.chunks.length, kb: Math.round((voz.chunks[0].length * 0.75) / 1024) }
+      : { ok: false, motivo: voz.reason },
+    ms: Date.now() - started,
   });
 });
 

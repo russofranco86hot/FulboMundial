@@ -153,8 +153,8 @@ export function TeamEditor({
 
       {/* Grid de Columnas */}
       <div
-        className={`grid gap-3.5 ${
-          viewMode === "all" ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1"
+        className={`grid gap-2 ${
+          viewMode === "all" ? "grid-cols-2" : "grid-cols-1"
         }`}
       >
         {(viewMode === "all" || viewMode === "A") && (
@@ -253,7 +253,7 @@ function TeamColumn({
   return (
     <div
       ref={innerRef}
-      className={`min-h-[240px] flex flex-col rounded-3xl border-2 transition-all duration-200 overflow-hidden shadow-sm ${
+      className={`min-h-[160px] min-w-0 flex flex-col rounded-2xl border-2 transition-all duration-200 overflow-hidden shadow-sm ${
         isHovered
           ? isTeamA
             ? "border-emerald-500 ring-4 ring-emerald-500/20 bg-emerald-50/30 dark:bg-emerald-950/20 scale-[1.01]"
@@ -263,42 +263,26 @@ function TeamColumn({
           : "border-cyan-500/30 bg-gradient-to-b from-cyan-500/5 via-white/50 to-white dark:via-zinc-900/60 dark:to-zinc-900"
       }`}
     >
-      {/* Header del Equipo */}
+      {/* Header del Equipo (compacto) */}
       <div
-        className={`p-3.5 border-b flex items-center justify-between gap-2 ${
+        className={`px-2 py-1.5 border-b flex items-center justify-between gap-1 ${
           isTeamA
             ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-950 dark:text-emerald-100"
             : "bg-cyan-500/10 border-cyan-500/20 text-cyan-950 dark:text-cyan-100"
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <div
-            className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs text-white shadow-sm shrink-0 ${
-              isTeamA ? "bg-emerald-600" : "bg-cyan-600"
-            }`}
-          >
-            <Shield size={14} />
-          </div>
-          <div className="min-w-0">
-            <h4 className="font-black text-sm uppercase tracking-wide truncate">{title}</h4>
-            <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-              {rows.length} {rows.length === 1 ? "jugador" : "jugadores"}
-            </span>
-          </div>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Shield size={13} className={`shrink-0 ${isTeamA ? "text-emerald-600" : "text-cyan-600"}`} />
+          <h4 className="font-black text-xs uppercase tracking-wide truncate">{title}</h4>
+          <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">({rows.length})</span>
         </div>
-
-        <div className="flex items-center gap-1.5 text-xs font-bold shrink-0">
-          <span className="bg-white/80 dark:bg-zinc-800/80 px-2 py-0.5 rounded-full border border-zinc-200/50 dark:border-zinc-700/50 text-zinc-700 dark:text-zinc-300">
-            ⭐ {total}
-          </span>
-          <span className="bg-white/80 dark:bg-zinc-800/80 px-2 py-0.5 rounded-full border border-zinc-200/50 dark:border-zinc-700/50 text-zinc-600 dark:text-zinc-400">
-            Ø {avg}
-          </span>
-        </div>
+        <span className="text-[10px] font-bold text-zinc-600 dark:text-zinc-400 shrink-0" title={`Total ⭐ ${total}`}>
+          Ø {avg}
+        </span>
       </div>
 
       {/* Lista de Jugadores */}
-      <ul className="flex-1 p-2.5 space-y-2 relative">
+      <ul className="flex-1 p-1.5 space-y-1 relative">
         {rows.map((r) => {
           const isDraggingThis = dragId === r.id;
           const initialChar = r.name ? r.name.trim().charAt(0).toUpperCase() : "•";
@@ -306,98 +290,65 @@ function TeamColumn({
           return (
             <li
               key={r.id}
-              className={`rounded-2xl border transition-all duration-150 p-2.5 sm:p-3 relative ${
+              className={`rounded-xl border transition-all duration-150 px-1.5 py-1 relative ${
                 isDraggingThis
                   ? "opacity-25 scale-95 border-dashed border-zinc-400"
                   : isTeamA
-                  ? "bg-white dark:bg-zinc-800/90 border-emerald-100 dark:border-emerald-900/40 hover:border-emerald-400 dark:hover:border-emerald-500 shadow-sm"
-                  : "bg-white dark:bg-zinc-800/90 border-cyan-100 dark:border-cyan-900/40 hover:border-cyan-400 dark:hover:border-cyan-500 shadow-sm"
+                  ? "bg-white dark:bg-zinc-800/90 border-emerald-100 dark:border-emerald-900/40"
+                  : "bg-white dark:bg-zinc-800/90 border-cyan-100 dark:border-cyan-900/40"
               }`}
             >
-              {/* Fila Principal: Handle + Avatar + Nombre completo (sin truncate) + Quitar */}
-              <div className="flex items-start gap-2.5">
-                {/* Drag handle táctil con pointer capture */}
+              <div className="flex items-center gap-1">
+                {/* Arrastrar */}
                 <div
                   onPointerDown={(e) => onDown(e, r.id)}
                   onPointerMove={onMove}
                   onPointerUp={onUp}
                   style={{ touchAction: "none" }}
-                  className="cursor-grab active:cursor-grabbing p-1 -m-1 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 shrink-0 select-none"
+                  className="cursor-grab active:cursor-grabbing -ml-0.5 py-1.5 text-zinc-400 shrink-0 select-none text-[11px] font-bold leading-none tracking-[-0.2em]"
                   title="Arrastrar para mover de equipo"
+                  aria-hidden
                 >
-                  <span className="text-base font-bold leading-none select-none tracking-tighter">⋮⋮</span>
+                  ⋮⋮
                 </div>
 
-                {/* Avatar / Inicial */}
-                <div
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                    r.isGoalkeeper
-                      ? "bg-amber-400 text-black border border-amber-300"
-                      : isTeamA
-                      ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                      : "bg-cyan-100 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800"
-                  }`}
-                >
-                  {r.isGoalkeeper ? "🧤" : initialChar}
-                </div>
-
-                {/* Nombre Completo: 100% visible, sin truncate */}
-                <div className="flex-1 min-w-0 pr-1">
-                  <div className="font-extrabold text-sm text-zinc-900 dark:text-zinc-100 leading-snug break-words">
+                <div className="flex-1 min-w-0">
+                  <div className="truncate text-xs font-extrabold leading-tight text-zinc-900 dark:text-zinc-100" title={r.name}>
+                    {r.isGoalkeeper && <span aria-label="Arquero">🧤 </span>}
                     {r.name}
+                  </div>
+                  <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap text-[10px] font-bold leading-tight text-zinc-500 dark:text-zinc-400">
+                    <span className="text-amber-600 dark:text-amber-300">⭐{r.stars}</span>
+                    {r.isGoalkeeper ? (
+                      <span className="text-amber-700 dark:text-amber-300">POR</span>
+                    ) : r.preferredPosition ? (
+                      <span>{r.preferredPosition}</span>
+                    ) : null}
+                    {r.isGuest && <span className="uppercase">INV</span>}
                   </div>
                 </div>
 
-                {/* Botón Quitar */}
-                <button
-                  type="button"
-                  onClick={() => onRemove(r.id)}
-                  className="p-1 text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors shrink-0 -mt-0.5"
-                  title="Quitar jugador de los equipos"
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-
-              {/* Fila Inferior: Badges de rol/estrellas + Botón de cambio rápido */}
-              <div className="mt-2.5 pt-2 border-t border-zinc-100 dark:border-zinc-700/60 flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="inline-flex items-center gap-0.5 text-[11px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/50 px-2 py-0.5 rounded-md">
-                    ⭐ {r.stars}
-                  </span>
-
-                  {r.isGoalkeeper && (
-                    <span className="text-[10px] font-black uppercase tracking-wider bg-amber-400 text-black px-1.5 py-0.5 rounded">
-                      POR
-                    </span>
-                  )}
-
-                  {r.preferredPosition && !r.isGoalkeeper && (
-                    <span className="text-[10px] font-bold text-zinc-600 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-700/50 px-1.5 py-0.5 rounded">
-                      {r.preferredPosition}
-                    </span>
-                  )}
-
-                  {r.isGuest && (
-                    <span className="text-[10px] font-bold uppercase tracking-wider bg-zinc-200 dark:bg-zinc-700 text-zinc-700 dark:text-zinc-300 px-1.5 py-0.5 rounded">
-                      INV
-                    </span>
-                  )}
-                </div>
-
-                {/* Botón de Cambio Rápido de Equipo (1 Tap) */}
                 <button
                   type="button"
                   onClick={() => onMoveToOpposite(r.id)}
-                  className={`inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-1 rounded-xl transition-all shadow-2xs ${
+                  className={`shrink-0 rounded-lg p-1 ${
                     isTeamA
-                      ? "bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/50 dark:hover:bg-cyan-900/60 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800"
-                      : "bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                      ? "text-cyan-700 hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-950/50"
+                      : "text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
                   }`}
                   title={`Pasar a ${targetTeamName}`}
+                  aria-label={`Pasar a ${r.name} a ${targetTeamName}`}
                 >
-                  <span>Mover a {targetTeamName}</span>
-                  {isTeamA ? <ArrowRight size={12} /> : <ArrowLeft size={12} />}
+                  {isTeamA ? <ArrowRight size={14} /> : <ArrowLeft size={14} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRemove(r.id)}
+                  className="shrink-0 rounded-lg p-1 text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                  title="Quitar jugador de los equipos"
+                  aria-label={`Quitar a ${r.name} de los equipos`}
+                >
+                  <Trash2 size={13} />
                 </button>
               </div>
             </li>
@@ -405,7 +356,7 @@ function TeamColumn({
         })}
 
         {rows.length === 0 && (
-          <div className="min-h-[140px] border-2 border-dashed border-zinc-200 dark:border-zinc-700 rounded-2xl flex flex-col items-center justify-center p-4 text-center gap-1.5 text-zinc-400 dark:text-zinc-500 bg-zinc-50/50 dark:bg-zinc-800/20">
+          <div className="min-h-[100px] border-2 border-dashed border-zinc-200 dark:border-zinc-700 rounded-2xl flex flex-col items-center justify-center p-4 text-center gap-1.5 text-zinc-400 dark:text-zinc-500 bg-zinc-50/50 dark:bg-zinc-800/20">
             <Users size={24} className="opacity-40" />
             <p className="text-xs font-semibold">
               {isHovered ? "¡Soltá acá para sumar a este equipo!" : "No hay jugadores en este equipo"}

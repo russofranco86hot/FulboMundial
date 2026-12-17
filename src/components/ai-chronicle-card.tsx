@@ -108,6 +108,16 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+/** Tonos de voz del relator (mismos ids que RELATOR_VOICES en el servidor). */
+const VOICE_OPTIONS = [
+  { id: "auto", label: "Según el estilo" },
+  { id: "exaltado", label: "Exaltado" },
+  { id: "grave", label: "Grave de radio" },
+  { id: "clasico", label: "Clásico" },
+  { id: "canchero", label: "Canchero" },
+  { id: "periodista", label: "Periodista" },
+];
+
 export function AIChronicleCard({
   inputData,
   initialChronicle,
@@ -142,10 +152,23 @@ export function AIChronicleCard({
   const abortPlayRef = useRef(false);
   const relatoCacheRef = useRef<{ key: string; samples: Float32Array; sampleRate: number } | null>(null);
   const [speed, setSpeed] = useState<number>(1.25);
+  const [voice, setVoice] = useState<string>("auto");
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const changeVoice = (v: string) => {
+    setVoice(v);
+    setAudioReady(false);
+    relatoCacheRef.current = null;
+    preparedRef.current = null;
+    try {
+      window.localStorage.setItem("fm_relato_voice", v);
+    } catch {}
+  };
   useEffect(() => {
     try {
       const v = Number(window.localStorage.getItem("fm_relato_speed"));
-      if ([1, 1.25, 1.5].includes(v)) setSpeed(v);
+      if ([1, 1.25, 1.5, 2].includes(v)) setSpeed(v);
+      const vc = window.localStorage.getItem("fm_relato_voice");
+      if (vc && VOICE_OPTIONS.some((o) => o.id === vc)) setVoice(vc);
     } catch {}
   }, []);
   const [sharingAudio, setSharingAudio] = useState(false);
@@ -162,18 +185,31 @@ export function AIChronicleCard({
 
   /** Pide el audio al servidor (una vez por texto y estilo) y lo deja como una pista mono. */
   const loadRelato = async (script: string): Promise<{ samples: Float32Array; sampleRate: number }> => {
-    const key = `${style}::${script}`;
+    const key = `${style}::${voice}::${script}`;
     if (relatoCacheRef.current?.key === key) return relatoCacheRef.current;
 
     const res = await apiFetch("/api/chronicle/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: script, style }),
+      body: JSON.stringify({ text: script, style, voice }),
     });
-    if (!res.ok) throw new Error("TTS API fallback");
-    const data = (await res.json()) as { ok?: boolean; format?: string; audio?: string; chunks?: string[] };
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      format?: string;
+      audio?: string;
+      chunks?: string[];
+      provider?: string;
+      reason?: string;
+      geminiReason?: string;
+    };
+    if (!res.ok) throw new Error(data.reason || `El servidor respondió ${res.status}`);
+    setVoiceNote(
+      data.provider === "respaldo"
+        ? `Voz de respaldo: la del relator no respondió${data.geminiReason ? ` (${data.geminiReason})` : ""}.`
+        : null
+    );
     const parts = data.audio ? [data.audio] : data.chunks ?? [];
-    if (!data.ok || parts.length === 0) throw new Error("Sin audio");
+    if (!data.ok || parts.length === 0) throw new Error(data.reason || "El servidor no devolvió audio.");
 
     // decodeAudioData necesita un AudioContext; uno offline alcanza y no suena.
     const decoder = new OfflineAudioContext(1, 1, 24000);
@@ -198,7 +234,7 @@ export function AIChronicleCard({
       .replace(/^-|-$/g, "")}.mp3`;
 
   const prepareMp3 = async (script: string, rate: number): Promise<File> => {
-    const key = `${style}::${rate}::${script}`;
+    const key = `${style}::${voice}::${rate}::${script}`;
     if (preparedRef.current?.key === key) return preparedRef.current.file;
     const relato = await loadRelato(script);
     const stretched = timeStretch(relato.samples, relato.sampleRate, rate);
@@ -238,7 +274,7 @@ export function AIChronicleCard({
     if (!result) return;
     setAudioError(null);
     const script = currentScript();
-    const key = `${style}::${speed}::${script}`;
+    const key = `${style}::${voice}::${speed}::${script}`;
 
     // Camino rápido: el archivo ya está listo → se comparte dentro del mismo toque.
     if (preparedRef.current?.key === key) {
@@ -259,7 +295,10 @@ export function AIChronicleCard({
       setAudioReady(true);
     } catch (err) {
       console.error("No se pudo generar el audio:", err);
-      setAudioError("No se pudo generar el audio. Probá de nuevo en un rato.");
+      setAudioError(
+        `No se pudo generar el audio del relator${err instanceof Error && err.message ? `: ${err.message}` : ""}. ` +
+          "Si persiste, el dueño puede revisar /api/superadmin/diag/ia."
+      );
     } finally {
       setSharingAudio(false);
     }
@@ -388,6 +427,9 @@ export function AIChronicleCard({
     } catch (err) {
       // Fallback: Web Speech API buscando explícitamente una voz masculina y grave
       console.warn("Usando voz masculina local de respaldo:", err);
+      setVoiceNote(
+        `Sonando con la voz del celular (sin archivo para enviar): ${err instanceof Error ? err.message : "la voz del relator no respondió"}.`
+      );
       setLoadingAudio(false);
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
 
@@ -636,10 +678,27 @@ export function AIChronicleCard({
             )}
           </div>
 
+          {/* Tono de voz */}
+          <label className="flex items-center gap-2 text-[11px] font-bold text-zinc-300">
+            Tono
+            <select
+              value={voice}
+              onChange={(e) => changeVoice(e.target.value)}
+              className="flex-1 rounded-xl border border-white/15 bg-white/10 px-2 py-1.5 text-xs font-bold text-white"
+            >
+              {VOICE_OPTIONS.map((o) => (
+                <option key={o.id} value={o.id} className="text-black">
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {voiceNote && <p className="text-[11px] font-semibold text-amber-300">{voiceNote}</p>}
+
           {/* Velocidad + enviar el relato como audio */}
           <div className="flex flex-wrap items-center gap-2">
             <div role="radiogroup" aria-label="Velocidad del relato" className="flex rounded-xl bg-white/10 p-0.5 text-[11px] font-bold">
-              {[1, 1.25, 1.5].map((v) => (
+              {[1, 1.25, 1.5, 2].map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -661,7 +720,7 @@ export function AIChronicleCard({
               {sharingAudio ? <Loader2 size={15} className="animate-spin" /> : <Mic size={15} />}
               {sharingAudio
                 ? "Preparando audio…"
-                : audioReady && preparedRef.current?.key === `${style}::${speed}::${currentScript()}`
+                : audioReady && preparedRef.current?.key === `${style}::${voice}::${speed}::${currentScript()}`
                 ? "Audio listo: tocá para enviar"
                 : "Enviar audio por WhatsApp"}
             </button>

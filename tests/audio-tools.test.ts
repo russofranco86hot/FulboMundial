@@ -2,7 +2,7 @@ import "./setup-env";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { timeStretch, encodeWav, encodeMp3 } from "../src/lib/audio-tools";
-import { relatorTtsRequest, extractAudioBase64 } from "../src/lib/relator-tts";
+import { relatorTtsRequest, extractAudioBase64, splitForTts, generateRelatorAudio } from "../src/lib/relator-tts";
 
 const SR = 24000;
 function tone(freq: number, seconds: number): Float32Array {
@@ -45,14 +45,27 @@ test("audio: WAV con cabecera válida y MP3 con frames MPEG", async () => {
   assert.equal(mp3[1] & 0xe0, 0xe0);
 });
 
-test("relator: el pedido a Gemini lleva modelo, voz y estilo según el tipo de crónica", () => {
+test("relator: el pedido a Gemini lleva modelo, voz, estilo variado y el formato de voz de la referencia", () => {
   const r = relatorTtsRequest("¡Gol de Juan!", "relator");
   assert.equal(r.model, "gemini-3.8-flash-tts");
-  assert.equal(r.generation_config.speech_config[0].voice, "Fenrir");
-  assert.match(r.input[0].content[0].annotations[0].style, /rioplatense/);
-  assert.match(r.input[0].content[0].annotations[0].style, /ritmo muy rápido/);
+  assert.deepEqual(r.generation_config, { structured_speech_config: [{ voice: "Fenrir" }] });
+  const style = r.input[0].content[0].annotations[0].style;
+  assert.match(style, /rioplatense/);
+  assert.match(style, /nada monótono/);
   assert.equal(r.input[0].content[0].text, "¡Gol de Juan!", "el texto va tal cual (el estilo no se lee)");
-  assert.equal(relatorTtsRequest("x", "periodista").generation_config.speech_config[0].voice, "Charon");
+  assert.deepEqual(relatorTtsRequest("x", "relator", { format: "legacy" }).generation_config, { speech_config: [{ voice: "Fenrir" }] });
+  assert.deepEqual(relatorTtsRequest("x", "periodista").generation_config, { structured_speech_config: [{ voice: "Charon" }] });
+  assert.deepEqual(relatorTtsRequest("x", "relator", { voiceId: "grave" }).generation_config, { structured_speech_config: [{ voice: "Algenib" }] });
+  assert.deepEqual(relatorTtsRequest("x", "relator", { voiceId: "inventada" }).generation_config, { structured_speech_config: [{ voice: "Fenrir" }] });
+});
+
+test("relator: los relatos largos se parten por oración sin perder texto", () => {
+  const largo = Array.from({ length: 30 }, (_, i) => `Oración número ${i + 1} del relato con algo de texto.`).join(" ");
+  const parts = splitForTts(largo, 200);
+  assert.ok(parts.length > 1);
+  assert.ok(parts.every((p) => p.length <= 200));
+  assert.equal(parts.join(" "), largo);
+  assert.ok(splitForTts("a".repeat(500), 200).every((p) => p.length <= 200), "una oración gigante también se corta");
 });
 
 test("relator: extrae el audio de la respuesta en sus dos formas", () => {
@@ -62,4 +75,33 @@ test("relator: extrae el audio de la respuesta en sus dos formas", () => {
     "BBB"
   );
   assert.equal(extractAudioBase64({}), null);
+});
+
+test("relator: si la API rechaza un formato de voz (400) reintenta con el otro", async () => {
+  const real = globalThis.fetch;
+  const seen: string[] = [];
+  process.env.GEMINI_API_KEY = "k";
+  globalThis.fetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    const fmt = "structured_speech_config" in body.generation_config ? "structured" : "legacy";
+    seen.push(fmt);
+    if (fmt === "structured") return new Response('{"error":{"message":"Unknown name structured_speech_config"}}', { status: 400 });
+    return new Response(JSON.stringify({ steps: [{ type: "model_output", content: [{ type: "audio", data: "UklGRg==" }] }] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const r = await generateRelatorAudio("¡Gol! ¡Golazo de Juan!", "relator");
+    assert.equal(r.ok, true);
+    if (r.ok) {
+      assert.equal(r.format, "legacy");
+      assert.deepEqual(r.chunks, ["UklGRg=="]);
+    }
+    assert.deepEqual(seen, ["structured", "legacy"]);
+    // Sin clave: motivo claro, sin llamar a nada.
+    delete process.env.GEMINI_API_KEY;
+    const sinClave = await generateRelatorAudio("hola", "relator");
+    assert.equal(sinClave.ok, false);
+    if (!sinClave.ok) assert.match(sinClave.reason, /GEMINI_API_KEY/);
+  } finally {
+    globalThis.fetch = real;
+  }
 });

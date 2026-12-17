@@ -1,5 +1,6 @@
 "use client";
 
+
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -8,6 +9,7 @@ import { formatArt } from "@/lib/time";
 import { adminGroupSaveResult, adminSendPostMatchVoteReminder } from "../actions";
 import { TeamEditor, type TeamRow } from "@/components/team-editor";
 import { NotesWithAI } from "./notes-with-ai";
+import { ScoreInput, selectOnFocus } from "@/components/score-input";
 import { MatchSharePoster } from "@/components/match-share-poster";
 import { computeVoteLeaders } from "@/lib/vote-leaders";
 import { WhatsAppShare } from "@/components/whatsapp-share";
@@ -237,14 +239,7 @@ function GroupAdminResultadoContent() {
         <div className="grid grid-cols-2 gap-4">
           <div className="bg-pitch-50 dark:bg-pitch-900/10 rounded-2xl p-4 border border-pitch-100 dark:border-pitch-900/30 flex flex-col items-center shadow-sm">
             <div className="mb-3 text-sm font-extrabold text-pitch-700 uppercase tracking-wider">{teamAName}</div>
-            <input
-              type="number"
-              name="scoreA"
-              min="0"
-              value={scoreA}
-              onChange={(e) => setScoreA(Math.max(0, Number(e.target.value) || 0))}
-              className="input text-center text-5xl font-extrabold h-24 w-24 bg-white dark:bg-zinc-800 shadow-inner rounded-2xl"
-            />
+            <ScoreInput name="scoreA" value={scoreA} onChange={setScoreA} className="input text-center text-5xl font-extrabold h-24 w-24 bg-white dark:bg-zinc-800 shadow-inner rounded-2xl" />
             <div className="mt-4 w-full pt-3 border-t border-pitch-200/50 dark:border-zinc-700/50">
               <ul className="text-xs text-pitch-900/70 dark:text-zinc-400 space-y-1 text-center font-medium">
                 {teamA.map((p) => (
@@ -257,14 +252,7 @@ function GroupAdminResultadoContent() {
 
           <div className="bg-blue-50 dark:bg-blue-900/10 rounded-2xl p-4 border border-blue-100 dark:border-blue-900/30 flex flex-col items-center shadow-sm">
             <div className="mb-3 text-sm font-extrabold text-blue-700 dark:text-blue-400 uppercase tracking-wider">{teamBName}</div>
-            <input
-              type="number"
-              name="scoreB"
-              min="0"
-              value={scoreB}
-              onChange={(e) => setScoreB(Math.max(0, Number(e.target.value) || 0))}
-              className="input text-center text-5xl font-extrabold h-24 w-24 bg-white dark:bg-zinc-800 shadow-inner rounded-2xl border-blue-200 dark:border-blue-800/50 focus:ring-blue-500"
-            />
+            <ScoreInput name="scoreB" value={scoreB} onChange={setScoreB} className="input text-center text-5xl font-extrabold h-24 w-24 bg-white dark:bg-zinc-800 shadow-inner rounded-2xl border-blue-200 dark:border-blue-800/50 focus:ring-blue-500" />
             <div className="mt-4 w-full pt-3 border-t border-blue-200/50 dark:border-zinc-700/50">
               <ul className="text-xs text-blue-900/70 dark:text-zinc-400 space-y-1 text-center font-medium">
                 {teamB.map((p) => (
@@ -302,6 +290,8 @@ function GroupAdminResultadoContent() {
                           <span className="text-[10px] text-pitch-900/60 dark:text-zinc-400">⚽</span>
                           <input
                             type="number"
+                            inputMode="numeric"
+                            onFocus={selectOnFocus}
                             name={`goals_${p.playerId}`}
                             min={0}
                             max={20}
@@ -313,6 +303,8 @@ function GroupAdminResultadoContent() {
                           <span className="text-[10px] text-pitch-900/60 dark:text-zinc-400">👟</span>
                           <input
                             type="number"
+                            inputMode="numeric"
+                            onFocus={selectOnFocus}
                             name={`assists_${p.playerId}`}
                             min={0}
                             max={20}
@@ -340,6 +332,8 @@ function GroupAdminResultadoContent() {
                           <span className="text-[10px] text-blue-900/60 dark:text-zinc-400">⚽</span>
                           <input
                             type="number"
+                            inputMode="numeric"
+                            onFocus={selectOnFocus}
                             name={`goals_${p.playerId}`}
                             min={0}
                             max={20}
@@ -351,6 +345,8 @@ function GroupAdminResultadoContent() {
                           <span className="text-[10px] text-blue-900/60 dark:text-zinc-400">👟</span>
                           <input
                             type="number"
+                            inputMode="numeric"
+                            onFocus={selectOnFocus}
                             name={`assists_${p.playerId}`}
                             min={0}
                             max={20}

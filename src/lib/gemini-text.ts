@@ -82,3 +82,32 @@ export async function generateGeminiText(opts: {
   }
   return null;
 }
+
+/** Prueba cada modelo de texto con un pedido mínimo y devuelve el resultado de cada uno (diagnóstico). */
+export async function diagnoseGeminiText(): Promise<{ model: string; ok: boolean; status: number; detail: string }[]> {
+  const apiKey = geminiApiKey();
+  if (!apiKey) return [{ model: "-", ok: false, status: 0, detail: "Falta GEMINI_API_KEY en el servidor." }];
+  const custom = process.env.GEMINI_TEXT_MODEL?.trim();
+  const models = [...new Set(custom ? [custom, ...GEMINI_TEXT_MODELS] : GEMINI_TEXT_MODELS)];
+  const out = [];
+  for (const model of models) {
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+        method: "POST",
+        headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify(buildTextRequest(model, "Respondé en una sola palabra.", "Decí: listo")),
+      });
+      const raw = await res.text();
+      let detail = raw.slice(0, 200);
+      if (res.ok) {
+        try {
+          detail = `Respuesta: "${extractText(JSON.parse(raw)) ?? "(sin texto)"}"`;
+        } catch {}
+      }
+      out.push({ model, ok: res.ok, status: res.status, detail });
+    } catch (err) {
+      out.push({ model, ok: false, status: 0, detail: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  }
+  return out;
+}
