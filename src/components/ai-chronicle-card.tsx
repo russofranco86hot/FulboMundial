@@ -296,7 +296,7 @@ export function AIChronicleCard({
     } catch (err) {
       console.error("No se pudo generar el audio:", err);
       setAudioError(
-        `No se pudo generar el audio del relator${err instanceof Error && err.message ? `: ${err.message}` : ""}. ` +
+        `No se pudo generar el audio del relator${err instanceof Error && err.message ? `: ${err.message.replace(/\.+$/, "")}` : ""}. ` +
           "Si persiste, el dueño puede revisar /api/superadmin/diag/ia."
       );
     } finally {
@@ -428,7 +428,9 @@ export function AIChronicleCard({
       // Fallback: Web Speech API buscando explícitamente una voz masculina y grave
       console.warn("Usando voz masculina local de respaldo:", err);
       setVoiceNote(
-        `Sonando con la voz del celular (sin archivo para enviar): ${err instanceof Error ? err.message : "la voz del relator no respondió"}.`
+        `Sonando con la voz del celular (sin archivo para enviar): ${
+          err instanceof Error ? err.message.replace(/\.+$/, "") : "la voz del relator no respondió"
+        }.`
       );
       setLoadingAudio(false);
       if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
